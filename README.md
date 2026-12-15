@@ -818,6 +818,12 @@ Ejemplo de `.gccconfig` para cambiar el teléfono en el recibo de la sede 2:
     - 87 pruebas en Linux; en Windows 86 + 1 omitida (la que simula Linux);
     - `gcc-cli impresora revisar` sobre las impresoras reales de la PC de desarrollo: detectó la `POS-80C` instalada pero desconectada (puerto `USB005` sin equipo), ignoró la Canon y las colas virtuales;
     - instalador `gcc-setup-0.3.0.exe` y autoprueba del ejecutable.
+11. **Instalación en un Windows limpio** (CI, job `instalacion`, Windows Server 2025 recién creado), todo en verde:
+    - 0.2.0 descargada de Releases, sede migrada de una v1 (2 clientes, 3 facturas, siguiente 103);
+    - actualización silenciosa a 0.3.0 con los **mismos datos**;
+    - revisión de impresora: "No hay impresora de recibos";
+    - driver **Generic / Text Only** y cola `POS-80 GCC` instalados; recibo de prueba de 54.540 bytes ESC/POS (`ESC @` + imagen) y luego en modo texto;
+    - ventana principal y asistente abiertos y cerrados sin error; desinstalación sin tocar `C:\GCC\datos`.
 
 ### Prueba de instalación en un Windows limpio
 
