@@ -8,7 +8,7 @@ Programa de escritorio para **Gamuzas, Cuero & Color**: factura prendas, registr
 
 Reemplaza a la v1 (repo [`Bridamo98/invoicing`](https://github.com/Bridamo98/invoicing)), que se mantiene solo para arreglos urgentes mientras las sedes migran.
 
-> **Estado: MVP funcional (0.4.2).** Diseño visual «Fresco» en toda la interfaz, con los botones de Windows en español, e ícono propio en ventanas, ejecutables, instalador y accesos directos. Asistente que revisa e instala la impresora térmica con un clic, también si está en modo «COM virtual». Todas las funciones de la v1 (verificado pantalla por pantalla contra la v1 real, ver [1.1](#11-equivalencia-con-la-v1-pantalla-por-pantalla)) más las mejoras propuestas. Ver [Próximos pasos](#14-próximos-pasos).
+> **Estado: MVP funcional (0.4.3).** Diseño visual «Fresco» en toda la interfaz, con los botones de Windows en español, e ícono propio en ventanas, ejecutables, instalador y accesos directos. Asistente que revisa e instala la impresora térmica con un clic, también si está en modo «COM virtual». Todas las funciones de la v1 (verificado pantalla por pantalla contra la v1 real, ver [1.1](#11-equivalencia-con-la-v1-pantalla-por-pantalla)) más las mejoras propuestas. Ver [Próximos pasos](#14-próximos-pasos).
 
 ---
 
@@ -196,7 +196,7 @@ Hay tres ideas que explican casi todo:
 | Servicios y precios sugeridos | `gcc.db` → `services` | Configuración → Servicios | Sí |
 | Versión del esquema | `gcc.db` → `PRAGMA user_version` | Al migrar el esquema | Sí |
 | Cambios aún no consolidados | `gcc.db-wal`, `gcc.db-shm` | Mientras el programa está abierto (modo WAL). Son parte de la base: **no borrarlos con el programa abierto** | La copia de respaldo los incluye |
-| Respaldos | `datos\respaldos\{diarios,mensuales,eventos,v1-original}` | Al abrir (diario y mensual), antes de migrar, restaurar o actualizar, al importar la v1 | — |
+| Respaldos | `datos\respaldos\{diarios,mensuales,eventos,v1-original}` | Al abrir (diario y mensual), antes de migrar, restaurar o actualizar, al importar la v1 (el archivo original y la base recién migrada) | — |
 | Registro de errores | `datos\logs\gcc.log` (5 × 1 MB) | Siempre | No |
 | Configuración remota | `datos\config\entrante` → `aplicada` | Llega por Syncthing o USB; se procesa al abrir | No |
 | Recibos en modo "Archivo" | `datos\impresiones` | Al imprimir en ese modo | No |
@@ -266,7 +266,8 @@ Detalles:
    5. El consecutivo continúa.
 5. **Validación**: el número de facturas, la suma de totales, el número de artículos y el de clientes deben coincidir con la v1. Si algo no cuadra, **se deshace todo** y la base queda vacía.
 6. Se guardan los datos del negocio, la sede y la impresora del asistente, y se marca la sede como configurada.
-7. Se muestra el resumen y las advertencias (por ejemplo, clientes creados como `SIN NOMBRE`). También quedan en el log.
+7. Se guarda un respaldo de la base **recién migrada**, ya configurada: `respaldos\eventos\gcc-AAAAMMDD-HHMMSS-tras-migrar-v1.db`. Si no se puede guardar (disco lleno, por ejemplo), la migración igual queda hecha y se avisa en las advertencias.
+8. Se muestra el resumen, con la ruta de ese respaldo, y las advertencias (por ejemplo, clientes creados como `SIN NOMBRE`). También quedan en el log.
 
 #### Restauración de un respaldo (misma PC o PC nueva)
 
@@ -353,7 +354,7 @@ Al abrir el programa:
 - igual con `mensuales\gcc-AAAA-MM.db` (quedan 12);
 - si "Copia diaria también en" tiene una carpeta, se copia allí como `gcc-sedeN.db`.
 
-Los respaldos de eventos (antes de migrar, restaurar o actualizar) no se borran solos.
+Los respaldos de eventos (antes de migrar, restaurar o actualizar, y el de la base recién migrada de la v1) no se borran solos.
 
 #### Actualización
 
@@ -442,7 +443,7 @@ src/gcc/
 | `C:\GCC\app\gcc-cli.exe` | Herramienta de soporte (consola) | Se reemplaza |
 | `C:\GCC\datos\gcc.db` | **La base de datos**: clientes, facturas, pagos, configuración y logo | **Nunca** |
 | `C:\GCC\datos\respaldos\diarios`, `mensuales` | Respaldos automáticos | Nunca |
-| `C:\GCC\datos\respaldos\eventos` | Respaldo antes de migrar el esquema, restaurar o actualizar | Nunca |
+| `C:\GCC\datos\respaldos\eventos` | Respaldo antes de migrar el esquema, restaurar o actualizar, y el de la base recién migrada de la v1 (`…-tras-migrar-v1.db`) | Nunca |
 | `C:\GCC\datos\respaldos\v1-original` | Copia intacta de la base de la v1 importada | Nunca |
 | `C:\GCC\datos\logs\gcc.log` | Registro de errores (rota en 5 × 1 MB) | Nunca |
 | `C:\GCC\datos\config\entrante` / `aplicada` | Configuración remota (`.gccconfig`) | Nunca |
@@ -863,6 +864,18 @@ La base de la v1 está en la carpeta del programa viejo: **`...\static_dependenc
 6. Al terminar aparece un **resumen**: clientes, facturas por estado, artículos, total facturado, total pagado, saldo por cobrar y siguiente número. **Compararlo con la v1** (pestaña de reportes, estado actual).
 7. Durante 1–2 semanas, revisar el cierre de caja diario. Si algo falla, la v1 sigue instalada con su base intacta.
 
+### Volver al estado recién migrado (borrar las pruebas)
+
+Al terminar, la migración guarda la base tal como quedó, ya configurada (negocio, sede, PIN, recibo, impresora), en `C:\GCC\datos\respaldos\eventos\gcc-AAAAMMDD-HHMMSS-tras-migrar-v1.db`. El resumen muestra la ruta exacta. Si se hicieron pruebas después (facturas, abonos, cambios de configuración) y se quiere empezar limpio:
+
+1. Configuración → desbloquear con PIN → **Restaurar respaldo…** → elegir el `…-tras-migrar-v1.db`.
+2. La sede queda como recién importada: las facturas de la v1, el siguiente número de la v1 y la configuración del asistente. No hay que repetir la migración ni el asistente, y la impresora de Windows sigue igual.
+3. La base con las pruebas no se pierde: queda en `respaldos\eventos\…-antes-de-restaurar.db`.
+
+Sin ventana (con el programa cerrado): `C:\GCC\app\gcc-cli.exe restaurar "C:\GCC\datos\respaldos\eventos\gcc-…-tras-migrar-v1.db"`.
+
+Ojo: si la sede **siguió facturando en la v1** durante las pruebas, ese respaldo no trae lo más reciente. En ese caso conviene migrar otra vez con el `migration_test.db` actual ([6.8](#68-empezar-de-cero-en-una-pc-que-ya-tenía-la-v2) y luego los pasos de arriba). Las migraciones hechas antes de la 0.4.3 no dejaron este respaldo: para esas también hay que migrar otra vez.
+
 Lo mismo sin ventana:
 
 ```powershell
@@ -884,6 +897,7 @@ C:\GCC\app\gcc-cli.exe importar-v1 D:\migration_test.db --negocio "GAMUZAS, CUER
 
 Garantías:
 - Se trabaja sobre una **copia archivada** en `respaldos\v1-original`; el archivo original no se modifica.
+- Al terminar queda un respaldo de la base recién migrada (`respaldos\eventos\…-tras-migrar-v1.db`) para volver a ese punto ([ver arriba](#volver-al-estado-recién-migrado-borrar-las-pruebas)).
 - Solo se importa sobre una base vacía.
 - Todo ocurre en **una transacción**: si no coinciden el número de facturas, la suma de totales, el número de artículos o el de clientes, **no se guarda nada**.
 
@@ -1008,7 +1022,7 @@ Ejemplo de `.gccconfig` para cambiar el teléfono en el recibo de la sede 2:
 | `test_core.py` | Rangos de fecha en todos los días de 2024–2025, incluidos diciembre→enero (el error de la v1), años bisiestos y semanas. Formato de dinero, CODE128, validaciones |
 | `test_db.py` | Migraciones: base nueva, idempotencia, respaldo antes de migrar, rollback si una migración falla, rechazo de bases de versiones más nuevas, claves foráneas. Exportar/importar configuración, configuración remota por sede, retención de respaldos, archivos corruptos |
 | `test_billing.py` | Facturar, abonar, entrega parcial y total, saldo, anular con devolución **sin alterar días anteriores**, bitácora, reportes y estado actual, consecutivo inicial, editar cliente, PIN |
-| `test_setup_legacy.py` | Importar una base v1 con los 3 estados y un cliente faltante: pagos con sus fechas, artículos entregados, numeración que continúa, original archivado. Rechazos (base no vacía, archivo equivocado), **rollback total** ante un error, sede nueva con clientes copiados, restauración |
+| `test_setup_legacy.py` | Importar una base v1 con los 3 estados y un cliente faltante: pagos con sus fechas, artículos entregados, numeración que continúa, original archivado, respaldo `tras-migrar-v1` que al restaurarse borra las pruebas posteriores (y migración que sigue si ese respaldo falla). Rechazos (base no vacía, archivo equivocado), **rollback total** ante un error, sede nueva con clientes copiados, restauración |
 | `test_printing.py` | Codificación ESC/POS (bits, bandas, página de códigos 850, código de barras), recibo de texto ≤ 48 columnas, imagen de 576 px con texto real, cambio de ancho leído en caliente, logo, modo archivo, PDF, modos texto e imagen enviados a la cola |
 | `test_updater_arch_cli.py` | Actualizador contra un servidor HTTP local: versión nueva, descarga, **SHA-256 incorrecto rechazado**, sin conexión en silencio, manifiesto. Regla de capas. CLI `autoprueba`, `importar-v1` e `info` |
 | `test_v1_parity.py` | **El mismo recorrido que se ejecutó sobre la v1 real**, con sus mismos números. Cubre: cantidad × valor unitario; abono y abono excesivo; entrega parcial (cobra 15.000 y deja saldo 20.000, igual que la v1); cambio; entrega total; reimpresión `COPIA`; cliente existente y teléfono con otro nombre; abono mayor que el total; anulación; editar cliente; filtros de facturas con totales; los 8 periodos de reporte y el estado actual; descripción obligatoria; recibo con estado y fecha de entrega |
@@ -1018,6 +1032,11 @@ Ejemplo de `.gccconfig` para cambiar el teléfono en el recibo de la sede 2:
 
 ### Pruebas manuales hechas el 14/12/2026 en la PC de desarrollo (Windows 10 Home)
 
+> **0.4.3 (15/12/2026)**: al terminar la migración de la v1 queda `respaldos\eventos\…-tras-migrar-v1.db`;
+> restaurarlo deja la sede como recién importada. Probado en las pruebas automáticas (migrar → facturar → restaurar →
+> 4 facturas y siguiente 2114 otra vez; y que la migración no falla si no se puede guardar el respaldo) y de punta a
+> punta con `gcc-cli importar-v1` + `gcc-cli restaurar`.
+>
 > **0.4.2 (15/12/2026)**: el asistente instala la impresora también en modo «COM virtual» (cola genérica sobre el
 > COM); el instalador refresca los íconos al terminar (`ChangesAssociations=yes`). Decisiones probadas con escaneos
 > simulados; la lectura de puertos COM del registro corre en las pruebas del CI de Windows, y en una PC con Windows 10

@@ -38,6 +38,7 @@ class ImportReport:
     next_number: int = 1
     by_status: dict[str, int] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    backup: str = ""  # respaldo de la base recién migrada (respaldos/eventos/…-tras-migrar-v1.db)
 
     def summary(self) -> str:
         lines = [
@@ -51,6 +52,8 @@ class ImportReport:
         ]
         if self.warnings:
             lines.append(f"Advertencias: {len(self.warnings)}")
+        if self.backup:
+            lines.append(f"Respaldo de este punto (para volver aquí con «Restaurar respaldo»): {self.backup}")
         return "\n".join(lines)
 
 

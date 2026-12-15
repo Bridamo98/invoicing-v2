@@ -50,6 +50,39 @@ def test_import_v1(ctx, v1_db, clock):
     assert list((ctx.paths.backups / "v1-original").glob("*migration_test.db"))
 
 
+def test_migration_leaves_a_backup_to_return_to(ctx, v1_db, clock):
+    """Tras migrar queda respaldos/eventos/…-tras-migrar-v1.db; restaurarlo borra las pruebas hechas después."""
+    from gcc.core.rules import ItemInput
+
+    rep = setup.migrate_v1(ctx.con, ctx.settings, CFG, v1_db, ctx.paths, clock())
+    snap = ctx.paths.backups / "eventos" / "gcc-20261214-093000-tras-migrar-v1.db"
+    assert rep.backup == str(snap) and snap.exists()
+    assert "Restaurar respaldo" in rep.summary() and str(snap) in rep.summary()
+
+    # pruebas después de migrar: una factura, un abono, otro PIN
+    nid = ctx.billing.create_bill("3001111111", "PRUEBA", [ItemInput(1, "Lavado", "", 1000)])
+    ctx.settings.set("business.phone", "000")
+    assert nid == 2114
+
+    saved = ctx.restore(snap)
+    assert saved is not None and saved.exists()  # la base con las pruebas no se pierde
+    assert ctx.con.execute("SELECT count(*) FROM bills").fetchone()[0] == 4
+    assert ctx.settings.configured and ctx.settings.get("business.phone") == "3203198958"
+    assert ctx.billing.create_bill("3001111111", "", [ItemInput(1, "Lavado", "", 1000)]) == 2114
+
+
+def test_migration_still_succeeds_if_the_backup_fails(ctx, v1_db, clock, monkeypatch):
+    from gcc.db import backup
+
+    def full_disk(*a, **k):
+        raise OSError("disco lleno")
+
+    monkeypatch.setattr(backup, "labeled_backup", full_disk)
+    rep = setup.migrate_v1(ctx.con, ctx.settings, CFG, v1_db, ctx.paths, clock())
+    assert rep.bills == 4 and ctx.settings.configured and not rep.backup
+    assert any("disco lleno" in w for w in rep.warnings)
+
+
 def test_import_refuses_non_empty_and_wrong_files(ready, v1_db, ctx, tmp_path):
     from gcc.core.rules import ItemInput
 

@@ -95,7 +95,9 @@ def migrate_v1(
     paths: DataPaths,
     now: datetime | None = None,
 ) -> legacy.ImportReport:
-    """Copia la base vieja a respaldos (queda intacta como archivo histórico) e importa desde la copia."""
+    """Copia la base vieja a respaldos (queda intacta como archivo histórico) e importa desde la copia.
+    Al terminar guarda un respaldo de la base recién migrada (respaldos/eventos/…-tras-migrar-v1.db): restaurarlo
+    deja la sede como recién importada, con su configuración, sin repetir la migración."""
     now = now or datetime.now()
     values = cfg.to_settings()
     if legacy.detect(legacy_path) != "v1":
@@ -105,6 +107,11 @@ def migrate_v1(
     shutil.copy2(legacy_path, archive)
     report = legacy.import_v1(con, archive, now)
     _finish(con, settings, values, "SETUP_MIGRATE_V1", now)
+    try:
+        report.backup = str(backup.labeled_backup(con, paths.backups, "tras-migrar-v1", now))
+    except OSError as e:  # la migración ya quedó guardada: sin respaldo se avisa, pero no se deshace
+        log.exception("No se pudo guardar el respaldo tras la migración")
+        report.warnings.append(f"No se pudo guardar el respaldo de la base recién migrada: {e}")
     log.info("Migración v1 completa: %s", report.summary().replace("\n", " | "))
     return report
 
