@@ -182,21 +182,24 @@ def cmd_impresora_revisar(args) -> int:
 
 def cmd_impresora_instalar(args) -> int:
     """Crea la cola de impresión (requiere administrador). La ventana lo lanza con UAC."""
-    from gcc.core.printer_plan import DEFAULT_QUEUE, GENERIC_DRIVER, plan
+    from gcc.core.printer_plan import DEFAULT_QUEUE, GENERIC_DRIVER, is_com, plan, port_key
     from gcc.platform import current as platform
 
     result: dict = {"ok": False}
     try:
-        port, driver, name = args.puerto, args.driver, args.nombre
+        port, driver, name, create = args.puerto, args.driver, args.nombre, args.crear_puerto
         if not port:
             p = plan(platform.scan_printers())
             if p.status != "instalar":
                 raise RuntimeError(f"No hay nada que instalar: {p.title}")
             port, driver, name = p.port, driver or p.driver, name or p.queue_name
+            create = create or p.create_port
+        if is_com(port):  # impresora en modo «COM virtual»: Windows nombra el puerto de impresora "COM5:"
+            port, create = f"{port_key(port)}:", True
         if not platform.is_admin():
             raise RuntimeError("Requiere permiso de administrador (o use: gcc-cli impresora configurar --instalar)")
         driver, name = driver or GENERIC_DRIVER, name or DEFAULT_QUEUE
-        platform.install_printer(name, driver, port, create_port=args.crear_puerto)
+        platform.install_printer(name, driver, port, create_port=create)
         result = {"ok": True, "impresora": name, "driver": driver, "puerto": port}
     except Exception as e:
         result["error"] = str(e)

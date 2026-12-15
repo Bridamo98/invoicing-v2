@@ -102,9 +102,12 @@ class PrinterAssistant(QDialog):
         queues = [f"{x.name} ({x.port}{', sin conexión' if x.offline else ''})"
                   for x in scan.printers if not is_virtual(x)]
         usb = [f"{d.port} {d.description or ''} — {'conectada' if d.present else 'desconectada'}" for d in scan.usb]
+        com = [f"{d.port} {d.description or ''} — {'conectado' if d.present else 'desconectado'}"
+               for d in scan.serial]
         self.details.setText(
             "Impresoras en Windows: " + (", ".join(queues) or "ninguna")
             + "<br>Dispositivos USB de impresión: " + ("; ".join(usb) or "ninguno")
+            + ("<br>Puertos COM de equipos USB: " + "; ".join(com) if com else "")
         )
 
     # --- acciones ---

@@ -4,6 +4,7 @@ o con el driver integrado "Generic / Text Only"."""
 from __future__ import annotations
 
 import ctypes
+import logging
 import os
 import subprocess
 import sys
@@ -13,10 +14,13 @@ from pathlib import Path
 
 import win32print
 
-from gcc.core.printer_plan import PrinterInfo, Scan, UsbDevice
+from gcc.core.printer_plan import PrinterInfo, Scan, SerialDevice, UsbDevice, port_key
 
 # Interfaz de dispositivo "USB Printing Support" (usbprint.sys): existe aunque la impresora no tenga driver.
 USBPRINT_IFACE = r"SYSTEM\CurrentControlSet\Control\DeviceClasses\{28d78fad-5a12-11d1-ae5b-0000f803a8c2}"
+# Puertos COM activos ahora mismo (valor = "COM5") y equipos USB conocidos (su COM en "Device Parameters\PortName").
+SERIALCOMM = r"HARDWARE\DEVICEMAP\SERIALCOMM"
+USB_ENUM = r"SYSTEM\CurrentControlSet\Enum\USB"
 WORK_OFFLINE = 0x400
 STATUS_OFFLINE = 0x80
 
@@ -105,6 +109,61 @@ def usb_devices() -> list[UsbDevice]:
     return sorted(found.values(), key=lambda d: d.port)
 
 
+def _desc(raw) -> str:
+    """'@usbser.inf,%usbserial.devicedesc%;Dispositivo serie USB' → 'Dispositivo serie USB'."""
+    return str(raw or "").rsplit(";", 1)[-1].strip()
+
+
+def serial_devices() -> list[SerialDevice]:
+    """Puertos COM de equipos USB (impresoras en modo «COM virtual», lectores, balanzas…).
+    present=True si Windows tiene el puerto activo ahora mismo (el equipo está conectado)."""
+    try:
+        active = {str(v).upper() for v in _values(winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, SERIALCOMM)).values()}
+    except OSError:
+        active = set()
+    try:
+        root = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, USB_ENUM)
+    except OSError:
+        return []
+    found: dict[str, SerialDevice] = {}
+    i = 0
+    while True:
+        try:
+            hwid = winreg.EnumKey(root, i)  # VID_0483&PID_5740 (o …&MI_00 en equipos compuestos)
+        except OSError:
+            break
+        i += 1
+        ids = dict(part.split("_", 1) for part in hwid.upper().split("&") if "_" in part)
+        try:
+            dev_key = winreg.OpenKey(root, hwid)
+        except OSError:
+            continue
+        j = 0
+        while True:
+            try:
+                inst = winreg.EnumKey(dev_key, j)
+            except OSError:
+                break
+            j += 1
+            try:
+                port = winreg.QueryValueEx(winreg.OpenKey(dev_key, inst + r"\Device Parameters"), "PortName")[0]
+            except OSError:
+                continue
+            port = port_key(str(port))
+            if not port.startswith("COM"):
+                continue
+            try:
+                info = _values(winreg.OpenKey(dev_key, inst))
+            except OSError:
+                info = {}
+            desc = _desc(info.get("FriendlyName") or info.get("DeviceDesc"))
+            desc = desc.replace(f"({port})", "").strip()  # "Dispositivo serie USB (COM5)" → sin el puerto
+            dev = SerialDevice(port, desc, ids.get("VID", ""), ids.get("PID", ""), port in active)
+            if port not in found or (dev.present and not found[port].present):
+                found[port] = dev
+    return sorted(found.values(), key=lambda d: (len(d.port), d.port))
+
+
 def scan_printers() -> Scan:
     printers = []
     for p in win32print.EnumPrinters(win32print.PRINTER_ENUM_LOCAL, None, 2):
@@ -114,7 +173,12 @@ def scan_printers() -> Scan:
         drivers = tuple(d["Name"] for d in win32print.EnumPrinterDrivers(None, None, 2))
     except Exception:
         drivers = ()
-    return Scan(tuple(printers), tuple(usb_devices()), drivers, is_admin(), True)
+    try:
+        serial = tuple(serial_devices())
+    except Exception:  # un registro raro no debe impedir revisar las impresoras USB
+        logging.getLogger(__name__).exception("No se pudieron leer los puertos COM")
+        serial = ()
+    return Scan(tuple(printers), tuple(usb_devices()), drivers, is_admin(), True, serial)
 
 
 INSTALL_PS = r"""

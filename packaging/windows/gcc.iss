@@ -28,6 +28,9 @@ SolidCompression=yes
 CloseApplications=force
 RestartApplications=no
 SetupIconFile=..\..\build\gcc.ico
+; Al terminar avisa a Windows que refresque los íconos: tras una actualización el escritorio muestra el ícono
+; nuevo sin reiniciar (la caché del Explorador guardaba el de la versión anterior).
+ChangesAssociations=yes
 UninstallDisplayIcon={app}\gcc.exe
 WizardStyle=modern
 SetupLogging=yes

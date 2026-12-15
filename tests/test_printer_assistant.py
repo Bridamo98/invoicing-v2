@@ -4,7 +4,15 @@ import sys
 import pytest
 
 from gcc import cli
-from gcc.core.printer_plan import GENERIC_DRIVER, PrinterInfo, Scan, UsbDevice, choose_driver, plan
+from gcc.core.printer_plan import (
+    GENERIC_DRIVER,
+    PrinterInfo,
+    Scan,
+    SerialDevice,
+    UsbDevice,
+    choose_driver,
+    plan,
+)
 from gcc.printing import assistant
 from gcc.printing.printer import ReceiptPrinter
 
@@ -86,6 +94,72 @@ def test_original_queue_preferred_over_windows_copy():
 def test_queue_name_never_collides():
     scan = Scan((PrinterInfo("POS-80 GCC", "x", "USB009"),), (UsbDevice("USB001", "", True),))
     assert plan(scan).queue_name == "POS-80 GCC 2"
+
+
+# --- impresora en modo «COM virtual» (chips NXP 1FC9 / ST 0483 del manual del fabricante) ---
+POS_COM = SerialDevice("COM5", "Dispositivo serie USB", "0483", "5740", True)
+SCANNER_COM = SerialDevice("COM7", "USB-SERIAL CH340", "1A86", "7523", True)
+
+
+def test_printer_in_com_mode_is_installed_on_its_com_port():
+    p = plan(Scan((PDF,), (), ("Microsoft Print To PDF",), serial=(POS_COM,)))
+    assert p.status == "instalar" and p.port == "COM5:" and p.driver == GENERIC_DRIVER
+    assert p.create_port and p.queue_name == "POS-80 GCC" and p.needs_admin
+    assert "COM virtual" in p.message
+
+
+def test_usb_printer_mode_is_preferred_over_com():
+    p = plan(Scan((), (UsbDevice("USB001", "POS-80C", True),), serial=(POS_COM,)))
+    assert p.port == "USB001" and not p.create_port
+
+
+def test_unknown_com_device_is_not_taken_for_a_printer_but_is_mentioned():
+    p = plan(Scan((PDF,), (), serial=(SCANNER_COM,)))
+    assert p.status == "sin-impresora"
+    assert "COM7 (USB-SERIAL CH340)" in p.message and "--puerto COM7" in p.message
+
+
+def test_com_queue_follows_the_device_connection():
+    queue = PrinterInfo("POS-80 GCC", GENERIC_DRIVER, "COM5:")
+    assert plan(Scan((queue,), serial=(POS_COM,))).status == "lista"  # COM activo: lista
+    unplugged = SerialDevice("COM5", "Dispositivo serie USB", "0483", "5740", False)
+    p = plan(Scan((queue,), serial=(unplugged,)))
+    assert p.status == "desconectada" and p.printer == "POS-80 GCC"
+    # Conectada en otro USB: Windows le da otro COM → se instala una cola nueva en ese puerto.
+    moved = SerialDevice("COM6", "Dispositivo serie USB", "0483", "5740", True)
+    p = plan(Scan((queue,), serial=(unplugged, moved)))
+    assert p.status == "instalar" and p.port == "COM6:" and p.queue_name == "POS-80 GCC 2"
+
+
+def test_com_install_runs_elevated_with_create_port(monkeypatch):
+    from gcc.platform import current as platform
+
+    calls = []
+    monkeypatch.setattr(platform, "is_admin", lambda: False)
+    monkeypatch.setattr(platform, "run_elevated", lambda args: calls.append(args) or 0)
+    assistant.install(plan(Scan(serial=(POS_COM,))))
+    args = calls[0]
+    assert args[args.index("--puerto") + 1] == "COM5:" and "--crear-puerto" in args
+
+
+def test_cli_instalar_normalizes_com_port(capsys, monkeypatch):
+    from gcc.platform import current as platform
+
+    calls = []
+    monkeypatch.setattr(platform, "is_admin", lambda: True)
+    monkeypatch.setattr(platform, "install_printer", lambda *a, **k: calls.append((a, k)))
+    assert cli.main(["impresora", "instalar", "--puerto", "com5"]) == 0
+    assert calls == [(("POS-80 GCC", GENERIC_DRIVER, "COM5:"), {"create_port": True})]
+    assert json.loads(capsys.readouterr().out)["puerto"] == "COM5:"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Lee el registro de Windows")
+def test_windows_scan_reads_com_ports_without_errors():
+    from gcc.platform import windows
+
+    devices = windows.serial_devices()
+    assert all(d.port.startswith("COM") and ":" not in d.port for d in devices)
+    assert isinstance(windows.scan_printers().serial, tuple)
 
 
 @pytest.mark.parametrize("desc,expected", [

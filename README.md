@@ -8,7 +8,7 @@ Programa de escritorio para **Gamuzas, Cuero & Color**: factura prendas, registr
 
 Reemplaza a la v1 (repo [`Bridamo98/invoicing`](https://github.com/Bridamo98/invoicing)), que se mantiene solo para arreglos urgentes mientras las sedes migran.
 
-> **Estado: MVP funcional (0.4.1).** Diseño visual «Fresco» en toda la interfaz, con los botones de Windows en español, e ícono propio en ventanas, ejecutables, instalador y accesos directos. Asistente que revisa e instala la impresora térmica con un clic. Todas las funciones de la v1 (verificado pantalla por pantalla contra la v1 real, ver [1.1](#11-equivalencia-con-la-v1-pantalla-por-pantalla)) más las mejoras propuestas. Ver [Próximos pasos](#14-próximos-pasos).
+> **Estado: MVP funcional (0.4.2).** Diseño visual «Fresco» en toda la interfaz, con los botones de Windows en español, e ícono propio en ventanas, ejecutables, instalador y accesos directos. Asistente que revisa e instala la impresora térmica con un clic, también si está en modo «COM virtual». Todas las funciones de la v1 (verificado pantalla por pantalla contra la v1 real, ver [1.1](#11-equivalencia-con-la-v1-pantalla-por-pantalla)) más las mejoras propuestas. Ver [Próximos pasos](#14-próximos-pasos).
 
 ---
 
@@ -535,6 +535,7 @@ Qué mira, sin pedir permisos:
 
 - las colas de impresión de Windows (nombre, driver, puerto, si están "sin conexión");
 - los dispositivos USB de impresión **aunque no tengan driver** (interfaz *USB Printing Support* en el registro: puerto `USB00x`, nombre que reporta la impresora y si está conectada ahora mismo);
+- los puertos COM que vienen de un equipo USB (`HARDWARE\DEVICEMAP\SERIALCOMM` y `Enum\USB\…\Device Parameters\PortName`: puerto, nombre, VID/PID y si está activo ahora mismo);
 - los drivers instalados.
 
 Qué decide (`src/gcc/core/printer_plan.py`, cubierto por pruebas):
@@ -543,8 +544,9 @@ Qué decide (`src/gcc/core/printer_plan.py`, cubierto por pruebas):
 |---|---|
 | Hay una térmica instalada y conectada | La configura en modo imagen ESC/POS e imprime la prueba. Si Windows la dejó "sin conexión" al desconectarla, le quita esa marca |
 | Hay una impresora USB conectada **sin instalar** | Crea la cola en ese puerto. Usa el driver del fabricante si ya está en Windows y su nombre coincide (p. ej. `POS-80C`); si no, **"Generic / Text Only"**, que viene con Windows y basta porque el recibo va en crudo ESC/POS. Pide permiso de administrador (UAC) **solo en este paso** |
+| La impresora está en modo **«COM virtual»** (aparece como *Dispositivo serie USB (COM5)*) | Crea la cola **"Generic / Text Only" sobre ese COM** (`COM5:`, crea el puerto de impresora si hace falta). Solo con chips de impresora conocidos (VID `1FC9` NXP, `0483` ST) o nombres de impresora térmica: un lector de códigos o una balanza por COM **no** se toma por impresora. Si hay impresora USB y COM a la vez, prefiere la USB |
 | La térmica está instalada pero no conectada | Pide conectar el cable y encenderla, y "Revisar de nuevo". Si Windows creó una copia en otro puerto (`POS-80C (copy 1)`), prefiere la que está conectada |
-| No hay nada | Instrucciones, o **Seguir sin impresora** (modo archivo) |
+| No hay nada | Instrucciones, o **Seguir sin impresora** (modo archivo). Si vio puertos COM de equipos USB que no reconoce, los nombra con el comando para instalarla a mano |
 
 Impresoras de oficina (Canon, HP, Epson L…) y colas virtuales (PDF, XPS, OneNote, Fax) se ignoran. Después de la prueba pregunta cómo salió:
 
@@ -659,14 +661,30 @@ El asistente decide solo según lo que haya en la PC. Lo que pasa en cada caso:
 | **Windows la marcó "sin conexión"** aunque está conectada | Le quita la marca | Nada (puede pedir *Sí* en el aviso de Windows) |
 | **No hay impresora** | Lo explica | *Seguir sin impresora* (modo archivo) y repetir cuando llegue |
 | **Solo hay impresoras de oficina** (Canon, HP, Epson L…) | No las toca: no son de recibos | Conectar la térmica |
+| **Impresora en modo «COM virtual»** (Windows la muestra como *Dispositivo serie USB (COM5)*) | Crea la cola genérica sobre `COM5:`. Si la conectan en otro USB y Windows le da otro COM, instala una cola nueva en ese puerto | Pulsar *Instalar impresora* y **Sí** en el aviso de Windows |
 | **Impresora de red** (con IP) | No la busca | Configuración → modo *Red* → IP y puerto `9100` |
 | **Papel de 58 mm** | Si en la prueba se elige *"Salió cortado"*, cambia a 58 mm y reimprime | Confirmar |
 | **Sale lenta o con caracteres raros** | Con *"Salió raro o lento"* prueba el modo texto | Confirmar |
 
-Cuándo instalar el driver del fabricante a mano:
+#### ¿Hace falta el driver del fabricante? (revisado el 15/12/2026 sobre `SmartPos Drivers\` de la v1)
 
-- solo si se va a usar el modo *Driver de Windows*;
-- o si el asistente no ve la impresora. Instalador: `POS Printer Driver Setup V7.17_02.exe` (carpeta `SmartPos Drivers\` de la v1); en silencio con `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`.
+Lo que trae ese paquete y para qué sirve, sin haberlo ejecutado (extraído con `innoextract` y leyendo los `.inf`):
+
+| Pieza | Qué es | ¿Ayuda a detectar la impresora? |
+|---|---|---|
+| `Driver\Windows Driver\POS Printer Driver Setup V7.17_02.exe` | Instalador **Inno Setup 5.5.7**, sin firma. Dentro: driver de impresión genérico de Windows (Unidrv, un `.GPD` por modelo: POS-58, 58C, 76, 76C, 80, **80C**, 90). Sin catálogo firmado | **No.** Su `.inf` no tiene identificadores USB, solo nombres de modelo: no se asocia a ningún equipo. Solo dibuja cuando se imprime "por driver" |
+| `Driver\Virtual com driver\NXP\…\printer-vcom.inf` | El `usbser.inf` **de Microsoft** (`Provider = MSFT`) | No en Windows 10/11: Windows ya asocia solo su `usbser.sys` a estos equipos. Sí hacía falta en Windows 7/8 |
+| `Driver\Virtual com driver\ST\…\vserial_x64.inf` | Asocia `usbser.sys` de Windows a `USB\VID_0483&PID_5740` | Igual que el anterior |
+| `Function description\Usb port and virtual com port switch installation instructions.pdf` | La impresora tiene dos modos: **USB** ("USB Printing Support", el de fábrica) y **COM virtual**, que solo se activa enviándole `1F 1B 1F B8 13 14 01` (`…14 00` la devuelve a USB). VID/PID: NXP `1FC9/2016`, ST `0483/5743` (USB) y `0483/5740` (COM) | — |
+
+Conclusión: en Windows 10/11 **no hace falta instalar ningún driver** para imprimir. En modo USB basta el controlador de Windows y "Generic / Text Only"; en modo COM, Windows crea el puerto solo y el asistente pone la cola sobre él. El driver del fabricante solo hace falta:
+
+- para el modo *Driver de Windows*;
+- en Windows 7/8 con la impresora en modo COM (GCC v2 no instala en esas versiones).
+
+Instalarlo a mano: `POS Printer Driver Setup V7.17_02.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART` (es Inno Setup, así que esos parámetros valen). No se reparte con GCC: no tiene firma y su licencia no permite saber si se puede redistribuir.
+
+**Falta probarlo con la impresora física**: imprimir con la cola genérica en el mismo `USB00x` que usa el driver del fabricante (Windows permite varias colas en un puerto) y, si se puede, con la impresora en modo COM.
 
 Instalación manual sin el asistente (PowerShell como administrador, con la impresora conectada):
 
@@ -994,12 +1012,18 @@ Ejemplo de `.gccconfig` para cambiar el teléfono en el recibo de la sede 2:
 | `test_printing.py` | Codificación ESC/POS (bits, bandas, página de códigos 850, código de barras), recibo de texto ≤ 48 columnas, imagen de 576 px con texto real, cambio de ancho leído en caliente, logo, modo archivo, PDF, modos texto e imagen enviados a la cola |
 | `test_updater_arch_cli.py` | Actualizador contra un servidor HTTP local: versión nueva, descarga, **SHA-256 incorrecto rechazado**, sin conexión en silencio, manifiesto. Regla de capas. CLI `autoprueba`, `importar-v1` e `info` |
 | `test_v1_parity.py` | **El mismo recorrido que se ejecutó sobre la v1 real**, con sus mismos números. Cubre: cantidad × valor unitario; abono y abono excesivo; entrega parcial (cobra 15.000 y deja saldo 20.000, igual que la v1); cambio; entrega total; reimpresión `COPIA`; cliente existente y teléfono con otro nombre; abono mayor que el total; anulación; editar cliente; filtros de facturas con totales; los 8 periodos de reporte y el estado actual; descripción obligatoria; recibo con estado y fecha de entrega |
-| `test_printer_assistant.py` | Decisiones del asistente de impresora con escaneos simulados (incluido el de la PC de desarrollo): lista, instalar con driver del fabricante o genérico, desconectada, copia de Windows, impresoras de oficina ignoradas, nombres que no chocan. Instalación con UAC, CLI `impresora` y la ventana de un clic (instalar → configurar → prueba; imagen → texto; modo archivo) |
+| `test_printer_assistant.py` | Decisiones del asistente de impresora con escaneos simulados (incluido el de la PC de desarrollo): lista, instalar con driver del fabricante o genérico, desconectada, copia de Windows, impresoras de oficina ignoradas, nombres que no chocan. Modo «COM virtual»: cola sobre el COM, USB preferida, lectores/balanzas por COM ignorados, COM que cambia de número. Instalación con UAC, CLI `impresora` y la ventana de un clic (instalar → configurar → prueba; imagen → texto; modo archivo) |
 | `test_designs.py` | Selector de diseños e iconos de línea: cada diseño se aplica y se deshace, el título sigue a la pantalla, la navegación lateral y la barra siguen a las pestañas, abrir una factura sigue llevando a Consultar, y el programa instalado no tiene el menú |
 | `test_ui.py` | Asistente (sede nueva y migración), flujo completo en la ventana (facturar → buscar → entregar parcial → entregar todo → reporte → clientes), errores mostrados en vez de cerrar la app, PIN, arranque y cierre de `gcc.exe` |
 
 ### Pruebas manuales hechas el 14/12/2026 en la PC de desarrollo (Windows 10 Home)
 
+> **0.4.2 (15/12/2026)**: el asistente instala la impresora también en modo «COM virtual» (cola genérica sobre el
+> COM); el instalador refresca los íconos al terminar (`ChangesAssociations=yes`). Decisiones probadas con escaneos
+> simulados; la lectura de puertos COM del registro corre en las pruebas del CI de Windows, y en una PC con Windows 10
+> se comprobó (PowerShell) que esas claves se leen sin permiso de administrador. Falta: impresora física en modo COM,
+> y comprobar que la cola funcione si Windows le asigna COM10 o mayor.
+>
 > **0.4.1 (15/12/2026)**: ícono del programa (percha sobre placa verde azulado). CI en verde: compilación, ícono
 > del instalador revisado en el archivo (9 tamaños, 16–256 px) y prueba de instalación en Windows limpio.
 > Falta verlo en pantalla tras actualizar desde la 0.4.0 con *Buscar actualización*.
@@ -1269,7 +1293,7 @@ Está junto a `gcc.exe`. La opción `--datos CARPETA` va antes del comando.
 | `gcc-cli imprimir-prueba` | Recibo de prueba con la configuración actual |
 | `gcc-cli impresora revisar` | Qué impresoras y dispositivos USB hay y qué haría falta. No cambia nada. Código 0 = lista |
 | `gcc-cli impresora configurar [--instalar] [--elevar] [--modo image\|text\|driver] [--sin-prueba]` | Flujo de un clic: revisa, instala si hay una USB sin driver (con `--elevar` pide UAC), configura e imprime prueba |
-| `gcc-cli impresora instalar [--puerto USB001] [--driver D] [--nombre N]` | Crea la cola de impresión (como administrador). Sin `--puerto` usa lo que encontró la revisión |
+| `gcc-cli impresora instalar [--puerto USB001\|COM5] [--driver D] [--nombre N]` | Crea la cola de impresión (como administrador). Sin `--puerto` usa lo que encontró la revisión. Con un COM crea el puerto `COM5:` si no existe |
 | `gcc-cli impresora en-linea NOMBRE` | Quita la marca "sin conexión" de una cola |
 | `gcc-cli consolidado BASE... [--rango mes]` | Totales de varias sedes |
 | `gcc-cli actualizar [--url URL] [--no-instalar] [--sin-abrir]` | Busca, descarga, verifica e instala una actualización |

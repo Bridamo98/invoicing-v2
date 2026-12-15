@@ -40,13 +40,14 @@ def install(p: Plan, *, elevate: bool = True) -> None:
     if p.status != "instalar":
         return
     if platform.is_admin():
-        platform.install_printer(p.queue_name, p.driver, p.port)
+        platform.install_printer(p.queue_name, p.driver, p.port, create_port=p.create_port)
         return
     if not elevate:
         raise AssistantError("Instalar una impresora requiere permiso de administrador")
     result = Path(tempfile.mkdtemp(prefix="gcc-impresora-")) / "resultado.json"
-    code = platform.run_elevated(["impresora", "instalar", "--puerto", p.port, "--driver", p.driver,
-                                  "--nombre", p.queue_name, "--resultado", str(result)])
+    args = ["impresora", "instalar", "--puerto", p.port, "--driver", p.driver, "--nombre", p.queue_name,
+            "--resultado", str(result)]
+    code = platform.run_elevated(args + (["--crear-puerto"] if p.create_port else []))
     detail = ""
     if result.exists():
         detail = json.loads(result.read_text(encoding="utf-8")).get("error", "")
@@ -79,4 +80,5 @@ def report(p: Plan, scan: Scan) -> dict:
         "admin": scan.admin,
         "impresoras": [asdict(x) for x in scan.printers],
         "usb": [asdict(x) for x in scan.usb],
+        "com": [asdict(x) for x in scan.serial],
     }
