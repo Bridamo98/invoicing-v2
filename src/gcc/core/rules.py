@@ -56,6 +56,32 @@ def status_after_delivery(total_items: int, delivered_items: int) -> str:
     return "PARTIAL"
 
 
+@dataclass(frozen=True)
+class DeliveryQuote:
+    """Cuánto debe pagar el cliente para llevarse parte de las prendas (equivale a la 'cancelación parcial' v1).
+
+    El abono disponible es lo pagado que aún no 'cubre' prendas entregadas; primero se usa ese abono y el
+    resto se cobra. Así nunca se entrega una prenda sin estar pagada."""
+
+    selected_value: int  # valor de las prendas a entregar ahora
+    credit: int  # abono disponible antes de entregar
+    to_pay: int  # lo que hay que cobrar ahora
+    credit_after: int  # abono disponible después
+    balance_after: int  # saldo de la factura después de cobrar to_pay
+
+
+def delivery_quote(selected_value: int, paid: int, delivered_value: int, balance: int) -> DeliveryQuote:
+    credit = max(paid - delivered_value, 0)
+    to_pay = min(max(selected_value - credit, 0), balance)
+    return DeliveryQuote(
+        selected_value=selected_value,
+        credit=credit,
+        to_pay=to_pay,
+        credit_after=max(credit - selected_value, 0),
+        balance_after=balance - to_pay,
+    )
+
+
 def check_payment(amount: int, balance: int, *, allow_zero: bool = False) -> None:
     if amount < 0 or (amount == 0 and not allow_zero):
         raise BillingError("El valor del pago debe ser mayor que cero")

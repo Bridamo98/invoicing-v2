@@ -13,6 +13,8 @@
 <tr><td>Fecha:</td><td align="right">{{ created }}</td></tr>
 <tr><td>Cliente:</td><td align="right"><b>{{ client }}</b></td></tr>
 <tr><td>Teléfono:</td><td align="right">{{ phone }}</td></tr>
+<tr><td>Estado:</td><td align="right">{{ status }}</td></tr>
+{% if delivered_at %}<tr><td>Entregada:</td><td align="right">{{ delivered_at }}</td></tr>{% endif %}
 {% if branch %}<tr><td>Sede:</td><td align="right">{{ branch }}</td></tr>{% endif %}
 </table>
 <hr>

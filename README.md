@@ -8,13 +8,15 @@ Programa de escritorio para **Gamuzas, Cuero & Color**: factura prendas, registr
 
 Reemplaza a la v1 (repo [`Bridamo98/invoicing`](https://github.com/Bridamo98/invoicing)), que se mantiene solo para arreglos urgentes mientras las sedes migran.
 
-> **Estado: MVP funcional (0.1.0).** Todas las funciones de la v1 más las mejoras propuestas. La interfaz funciona pero no tiene diseño visual todavía. Ver [Próximos pasos](#14-próximos-pasos).
+> **Estado: MVP funcional (0.2.0).** Todas las funciones de la v1 (verificado pantalla por pantalla contra la v1 real, ver [1.1](#11-equivalencia-con-la-v1-pantalla-por-pantalla)) más las mejoras propuestas. La interfaz funciona pero no tiene diseño visual todavía. Ver [Próximos pasos](#14-próximos-pasos).
 
 ---
 
 ## Contenido
 
 1. [Qué cambia respecto a la v1](#1-qué-cambia-respecto-a-la-v1)
+   - [1.1 Equivalencia con la v1, pantalla por pantalla](#11-equivalencia-con-la-v1-pantalla-por-pantalla)
+   - [1.2 Diferencias intencionales (errores de la v1 corregidos)](#12-diferencias-intencionales-errores-de-la-v1-corregidos)
 2. [Cómo funciona el sistema (visión general)](#2-cómo-funciona-el-sistema-visión-general)
 3. [Cómo está construido el código](#3-cómo-está-construido-el-código)
 4. [Modelo de datos y reglas de negocio](#4-modelo-de-datos-y-reglas-de-negocio)
@@ -47,6 +49,103 @@ Reemplaza a la v1 (repo [`Bridamo98/invoicing`](https://github.com/Bridamo98/inv
 | Impresión | HTML → wkhtmltopdf → PDF → Ghostscript → gsprint (≈125 MB, 2014–2020) | HTML → imagen con Qt → ESC/POS directo (0 MB extra). Vista previa idéntica, PDF y código de barras |
 | Error de "mes actual" en diciembre | Cerraba la app | Corregido (y cubierto por pruebas) |
 | Arquitectura | 32 bits, Python 3.9, PyQt5 5.9, Miniconda | 64 bits, Python 3.12, PySide6 (Qt 6), uv |
+
+### 1.1 Equivalencia con la v1, pantalla por pantalla
+
+Se ejecutaron **las dos versiones con los mismos datos** (14/12/2026):
+
+- La v1 real (`system_logic.pyw`, Python 3.9 de 32 bits) se manejó con un guion sobre una **copia** de su base.
+- Su recorrido fue: factura nueva, abono, abono excesivo, entrega parcial, entrega total con cambio, reimpresión, cliente existente, teléfono con otro nombre, abono mayor que el total, anulación, editar cliente, filtros, los 8 reportes, rango manual y estado actual.
+- Después la base que dejó la v1 se importó en la v2 y se compararon las cifras de cada pantalla.
+- El mismo recorrido quedó como prueba automática: `tests/test_v1_parity.py`.
+
+**Generar factura → Facturar (F2)**
+
+| v1 | v2 |
+|---|---|
+| Teléfono (solo dígitos) + **Buscar** → nombre; error si no existe | Teléfono + **Buscar** (o Enter) → nombre, o "Cliente nuevo: escriba el nombre" |
+| Agregar artículo: Cantidad, Servicio (Lavado/Tintura/Arreglo), Descripción **obligatoria**, **Valor unitario** | Igual. Valor del artículo = cantidad × valor unitario. Los servicios se editan y tienen precio sugerido |
+| Tabla Cantidad / Servicio / Descripción / Valor, botón **X** | Cant / Servicio / Descripción / Valor unitario / Valor, *Quitar artículo seleccionado* |
+| Total artículos, Total, Abono, Saldo (automático) | Total prendas, Total, Abono, Saldo (automático) |
+| Abono mayor que el total → "El deposito ingresado no es permitido" | Rechazado con mensaje |
+| Teléfono existente con otro nombre → rechaza | Pregunta si se cambia el nombre; con *No* no factura |
+| Cliente nuevo → "Se ha guardado el cliente…" | Se guarda y se avisa en la barra de estado |
+| GENERAR FACTURA → imprime RECIBO y COPIA | *Generar e imprimir (F9)* → RECIBO y COPIA (o 1 copia, configurable) |
+
+**Consultar factura → Consultar (F3)**
+
+| v1 | v2 |
+|---|---|
+| Código de factura + **Consultar** | Número, código de barras o teléfono (facturas abiertas) + **Consultar** / **Buscar** |
+| Código, fecha de generación, fecha de cancelación, teléfono, nombre, estado | Lo mismo en el encabezado |
+| Tabla de artículos con estado NE/E | Tabla con casilla *Entregar*, Estado (Sin entregar/Entregado) y fecha de entrega de cada prenda |
+| Total artículos, Saldo total, Abono, **Abono disponible para cancelación**, SALDO A CANCELAR | Prendas, Total, Abonado, **Abono disponible**, Saldo, más el historial de pagos con fecha |
+| Abono **+** (no puede superar el saldo) | *Abonar* (no puede superar el saldo) |
+| CANCELACIÓN PARCIAL: quitar artículos con **X** → valor a cancelar, abono disponible luego, saldo a cancelar parcialmente, saldo luego | Marcar prendas → panel *Entrega parcial* con los mismos 4 valores; lo que hay que cobrar se pone solo |
+| Cancelar parcialmente | *Entregar marcadas* |
+| Dinero recibido → Cambio | Dinero recibido → Cambio |
+| Cancelar factura | *Entregar todo y saldar* (registra el pago del saldo) |
+| Imprimir (`CONSULTA - COPIA`) | *Reimprimir* (`COPIA`), *Vista previa*, *Guardar PDF* |
+| Anular (borra la factura, sin confirmación) | *Anular…* con PIN y motivo; queda marcada y registra la devolución |
+
+**Clientes y Facturas → Clientes y facturas (F4)**
+
+| v1 | v2 |
+|---|---|
+| Filtrar clientes por teléfono y por nombre | Un buscador por teléfono o nombre; muestra cuántas facturas tiene y cuántas abiertas |
+| Editar cliente (solo nombre) | *Editar cliente…* (nombre y teléfono, sin repetir teléfonos) |
+| Botón **->**: facturas del cliente | Al seleccionar el cliente se filtran sus facturas |
+| Filtrar facturas: Teléfono (exacto), Estado (-, Sin entregar, Entrega parcial, Entregado) | Teléfono exacto, Estado (todos, los 3 de la v1 y Anulada), *Ver todas* |
+| Columnas: Código, Teléfono, #, Total, Abono, Abono can., Saldo, Estado, Fecha gen., Fecha can. | Factura, Teléfono, Cliente, Prendas, Total, Abonado, Abono disp., Saldo, Estado, Creada, Entregada |
+| TOTALES: #, Total, Abono, Abono can., Saldo | TOTALES: facturas, prendas, total, abonado, abono disp., saldo |
+
+**Reportes → Reportes (F5)**
+
+| v1 | v2 |
+|---|---|
+| Botones Día/Semana/Mes/Año, actual y anterior | Los mismos 8 botones |
+| Rango manual con dos calendarios; error si la inicial es mayor | Desde / Hasta con calendario; mismo error |
+| Tipo de reporte, fecha inicial, fecha final | Tipo y fechas del periodo |
+| FACTURAS GENERADAS y FACTURAS CANCELADAS | FACTURAS GENERADAS y FACTURAS CON ENTREGAS (también las parciales), doble clic para abrir |
+| Facturación/ingreso: artículos ingresados, dinero facturado, abonos recibidos | Lo mismo, más el número de facturas |
+| Cancelación/salida: artículos entregados, dinero ingresado | Artículos entregados, dinero recibido al entregar |
+| Resumen: total dinero ingresado | Total dinero ingresado, más anuladas y devoluciones |
+| ESTADO DE INVENTARIO ACTUAL: ingresados, facturado, en inventario, entregados, dinero ingresado | Lo mismo, más facturas pendientes, por cobrar y sin reclamar |
+| — | *Imprimir cierre*, *Sin reclamar…*, *Consolidado de sedes…* |
+
+**Configuración** (oculta en la v1) → pestaña con PIN: datos del recibo, impresora, logo, servicios, respaldos, actualizaciones.
+
+**Recibo**: la v2 imprime lo mismo que la v1:
+
+- número grande, RECIBO/COPIA, nombre, teléfono, estado y fecha de entrega;
+- artículos con su estado;
+- total de prendas, total, abono y saldo;
+- teléfono del negocio.
+
+Además agrega el código de barras, el logo y las condiciones.
+
+**Resultados del cruce** (misma base, mismo día):
+
+| Cifra | v1 | v2 |
+|---|---|---|
+| Reporte del día: artículos ingresados / facturado / abonos | 4 / 58.000 / 30.000 | 4 / $58.000 / $30.000 |
+| Reporte del día: artículos entregados / dinero al entregar / total ingresado | 3 / 20.000 / 50.000 | 3 / $20.000 / $50.000 |
+| Los otros 7 periodos y el rango manual de agosto 2024 | Iguales | Iguales |
+| Filtro "Sin entregar": facturas / prendas / total / abono / abono disp. / saldo | 4 / 5 / 20.000 / 2.500 / 2.500 / 17.500 | 4 / 5 / $20.000 / $2.500 / $2.500 / $17.500 |
+| Estado actual: ingresados / facturado / en inventario / entregados | 8 / 70.000 / 5 / 3 | 8 / $70.000 / 5 / 3 |
+| Estado actual: dinero ingresado | 82.500 ❌ | $52.500 ✅ (ver 1.2) |
+| Factura entregada 2115: abono / saldo | 30.000 / 20.000 ❌ | $50.000 / $0 ✅ (ver 1.2) |
+
+### 1.2 Diferencias intencionales (errores de la v1 corregidos)
+
+| En la v1 | En la v2 |
+|---|---|
+| *Cancelar factura* no registra el pago del saldo: una factura entregada sigue mostrando saldo, y los totales de "Entregado" y "-" suman saldo que ya se cobró | El pago queda en el libro con su fecha y el saldo pasa a 0 |
+| "Dinero ingresado" del estado actual suma el total de las entregadas **más** todos los abonos: cuenta dos veces los abonos de las facturas entregadas (82.500 en vez de 52.500) | Suma de todos los pagos menos devoluciones |
+| *Anular* borra la factura sin confirmación y reinicia el autoincremento: el número se reutiliza | Marca anulada con PIN y motivo; el número nunca se reutiliza |
+| *Cancelar parcialmente* queda deshabilitado si el saldo después sería 0: con abono suficiente no se puede entregar solo una parte | Se puede entregar en partes aunque no haya nada que cobrar |
+| Se puede abonar a una factura ya entregada (el botón **+** queda activo) | Bloqueado |
+| El pago de una entrega parcial se suma al "abono" | Se registra como "pago al entregar" y el total del día es el mismo |
 
 ---
 
@@ -184,9 +283,9 @@ Detalles:
 1. Se escribe el teléfono:
    - si el cliente existe, aparece su nombre;
    - si no, se pide el nombre.
-2. Se agregan artículos: cantidad, servicio (con precio sugerido), descripción y valor. Se puede poner un abono.
+2. Se agregan artículos: cantidad, servicio (con precio unitario sugerido), descripción (obligatoria) y **valor unitario**; el valor del artículo es cantidad × valor unitario, como en la v1. Se ven el total de prendas, el total y el saldo. Se puede poner un abono.
 3. **Generar (F9)**:
-   1. Se valida: teléfono, al menos un artículo, valores ≥ 0, abono ≤ total.
+   1. Se valida: teléfono, al menos un artículo, valores ≥ 0, abono ≤ total. Si el teléfono ya es de un cliente con **otro nombre**, se pregunta si se cambia el nombre (la v1 lo rechazaba); con *No* no se factura.
    2. En una transacción:
       - se crea o actualiza el cliente,
       - se crea la factura en `PENDING`,
@@ -199,8 +298,17 @@ Detalles:
 
 - **Buscar**: por número (`S2-2115` o `2115`), escaneando el código de barras del recibo, o por teléfono (muestra las facturas abiertas).
 - **Abonar**: inserta un `DEPOSIT` con la fecha de hoy. El saldo baja porque se recalcula: total − pagos.
-- **Entregar seleccionados**: marca la fecha de entrega en esos artículos y registra el pago recibido como `BALANCE` (puede ser 0). La factura pasa a `PARTIAL`.
+- **Entregar marcadas** (v1: *Cancelar parcialmente*): al marcar prendas, el panel *Entrega parcial* calcula:
+  - el valor de lo marcado;
+  - el **abono disponible**: lo pagado que aún no cubre prendas entregadas;
+  - **lo que hay que cobrar**: valor marcado − abono disponible. Este valor se pone solo en *Pago al entregar*;
+  - el abono que queda y el saldo después.
+
+  Al confirmar, marca la fecha de entrega en esas prendas y registra el pago como `BALANCE` (puede ser 0). La factura pasa a `PARTIAL`.
+- **Cambio**: *Dinero recibido* − pago a recibir (como *Dinero recibido / Cambio* de la v1).
 - **Entregar todo y saldar**: exige pagar el saldo completo. Marca todos los artículos y la factura pasa a `DELIVERED` con fecha de entrega.
+- **Reimprimir** (Ctrl+P): imprime una sola copia titulada `COPIA` (v1: `CONSULTA - COPIA`). El recibo muestra estado y fecha de entrega.
+- A una factura entregada o anulada ya no se le puede abonar ni entregar (botones deshabilitados).
 - **Anular**: pide el PIN y el motivo.
   - La factura pasa a `VOID`; no se borra nada y el número no se reutiliza.
   - Si había pagos, se registra un `REFUND` negativo **con la fecha de hoy** y se avisa cuánto devolver al cliente.
@@ -457,7 +565,7 @@ Atajos de teclado:
 |---|---|
 | F2 | Facturar |
 | F3 | Consultar (escanear código) |
-| F4 | Clientes |
+| F4 | Clientes y facturas |
 | F5 | Reportes |
 | F9 | Generar e imprimir |
 | Ctrl+P | Reimprimir |
@@ -467,7 +575,7 @@ Para configurar varias PCs iguales: en la primera, Configuración → **Exportar
 ### Instalación silenciosa (soporte remoto, scripts)
 
 ```powershell
-gcc-setup-0.1.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+gcc-setup-0.2.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ```
 
 Opciones:
@@ -576,19 +684,33 @@ Sin ventana: `gcc-cli restaurar D:\gcc-2026-12-14.db` (con el programa cerrado).
 
 ### Publicar una versión
 
-1. Subir `__version__` en `src/gcc/__init__.py` (p. ej. `0.2.0`) y hacer commit.
-2. Crear y subir la etiqueta: `git tag v0.2.0 && git push --tags`. El CI compila y publica `gcc-setup-0.2.0.exe` + `latest.json` en *Releases*.
+1. Subir `__version__` en `src/gcc/__init__.py` (p. ej. `0.3.0`) y hacer commit.
+2. Crear y subir la etiqueta: `git tag v0.3.0 && git push --tags`. El CI compila y publica `gcc-setup-0.3.0.exe` + `latest.json` en *Releases*.
 3. Alternativa local: `scripts/win.sh build` → `build\instalador\` contiene ambos archivos.
 
-### ⚠️ Repo privado
+### Canal de actualizaciones (repo público)
 
-Los archivos de *Releases* de un repo **privado** no se pueden descargar sin una cuenta de GitHub, así que las PCs de las sedes no podrán leer `latest.json` desde allí. Opciones gratuitas:
+El repo es **público**, así que cualquier PC puede descargar los archivos de *Releases* sin cuenta de GitHub. Por eso la URL viene configurada de fábrica:
 
-- **a)** Un repo **público** solo para releases (por ejemplo `invoicing-releases`), sin código fuente. URL: `https://github.com/Bridamo98/invoicing-releases/releases/latest/download/latest.json`
-- **b)** Una carpeta compartida por Syncthing con `latest.json` y el instalador. URL: `file:///C:/Sync/gcc-actualizaciones/latest.json`
-- **c)** USB e *Instalar actualización desde archivo…*
+```
+https://github.com/Bridamo98/invoicing-v2/releases/latest/download/latest.json
+```
 
-La URL se configura en Configuración → *URL de actualizaciones*, o se distribuye por `.gccconfig`.
+- GitHub redirige `releases/latest/download/…` a la última versión publicada. Es gratis y no necesita servidor propio.
+- El `latest.json` que publica el CI trae la URL **fija de su etiqueta** (`…/releases/download/v0.3.0/gcc-setup-0.3.0.exe`). Así el instalador y su SHA-256 siempre corresponden, aunque salga otra versión entre la consulta y la descarga.
+- El CI se niega a publicar si la etiqueta no coincide con `__version__`.
+- Sin internet no pasa nada: la consulta falla en silencio y se puede usar la USB.
+
+Otros canales, también gratuitos (se cambian en Configuración → *URL de actualizaciones*, o por `.gccconfig`):
+
+| Canal | URL | Cuándo |
+|---|---|---|
+| GitHub Releases (por defecto) | la de arriba | Sedes con internet |
+| Carpeta compartida por Syncthing | `file:///C:/Sync/gcc-actualizaciones/latest.json` | Probar una versión en una sola sede antes de publicarla |
+| USB | — | Configuración → *Instalar actualización desde archivo…* |
+| Ninguno | dejar el campo vacío | Desactivar la consulta automática |
+
+Las instalaciones hechas con la 0.1.x no tenían URL: al actualizar a la 0.2.0 toman la de fábrica, salvo que alguien hubiera guardado otra en Configuración.
 
 ---
 
@@ -618,7 +740,7 @@ Ejemplo de `.gccconfig` para cambiar el teléfono en el recibo de la sede 2:
 
 ## 11. Cómo se probó
 
-### Pruebas automáticas (58, en Linux y en Windows)
+### Pruebas automáticas (62, en Linux y en Windows)
 
 | Archivo | Qué cubre |
 |---|---|
@@ -628,6 +750,7 @@ Ejemplo de `.gccconfig` para cambiar el teléfono en el recibo de la sede 2:
 | `test_setup_legacy.py` | Importar una base v1 con los 3 estados y un cliente faltante: pagos con sus fechas, artículos entregados, numeración que continúa, original archivado. Rechazos (base no vacía, archivo equivocado), **rollback total** ante un error, sede nueva con clientes copiados, restauración |
 | `test_printing.py` | Codificación ESC/POS (bits, bandas, página de códigos 850, código de barras), recibo de texto ≤ 48 columnas, imagen de 576 px con texto real, cambio de ancho leído en caliente, logo, modo archivo, PDF, modos texto e imagen enviados a la cola |
 | `test_updater_arch_cli.py` | Actualizador contra un servidor HTTP local: versión nueva, descarga, **SHA-256 incorrecto rechazado**, sin conexión en silencio, manifiesto. Regla de capas. CLI `autoprueba`, `importar-v1` e `info` |
+| `test_v1_parity.py` | **El mismo recorrido que se ejecutó sobre la v1 real**, con sus mismos números. Cubre: cantidad × valor unitario; abono y abono excesivo; entrega parcial (cobra 15.000 y deja saldo 20.000, igual que la v1); cambio; entrega total; reimpresión `COPIA`; cliente existente y teléfono con otro nombre; abono mayor que el total; anulación; editar cliente; filtros de facturas con totales; los 8 periodos de reporte y el estado actual; descripción obligatoria; recibo con estado y fecha de entrega |
 | `test_ui.py` | Asistente (sede nueva y migración), flujo completo en la ventana (facturar → buscar → entregar parcial → entregar todo → reporte → clientes), errores mostrados en vez de cerrar la app, PIN, arranque y cierre de `gcc.exe` |
 
 ### Pruebas manuales hechas el 14/12/2026 en la PC de desarrollo (Windows 10 Home)
@@ -647,6 +770,16 @@ Ejemplo de `.gccconfig` para cambiar el teléfono en el recibo de la sede 2:
    - versión 0.1.1 activa con los **mismos datos** (729 clientes, 3 facturas).
    - Sin servidor, la consulta siguiente respondió en silencio.
 7. **CI en GitHub**: Ubuntu (lint + pruebas) en 48 s y Windows (pruebas + exe + autoprueba + instalador) en 2 min 26 s, ambos en verde.
+8. **Comparación con la v1 real** (ver [1.1](#11-equivalencia-con-la-v1-pantalla-por-pantalla)):
+   - el recorrido completo se ejecutó en la v1 y en la v2;
+   - la base resultante de la v1 se importó en la v2;
+   - todas las cifras coinciden, salvo los dos errores de la v1 documentados en 1.2.
+9. **Versión 0.2.0** (las pantallas completas como en la v1):
+   - 62 pruebas en Linux y en Windows;
+   - ejecutable y autoprueba del ejecutable;
+   - instalador `gcc-setup-0.2.0.exe`.
+
+   La actualización silenciosa sobre la instalación de prueba 0.1.1 conservó los datos: 729 clientes, 3 facturas, siguiente 2115. La ventana abrió en ~1 s.
 
 ### Lo que todavía **no** se ha probado
 
@@ -692,7 +825,7 @@ cd ~/projects/gcc && uv sync
 ### Ciclo diario
 
 ```bash
-scripts/check.sh            # ruff + 58 pruebas en Linux (Qt sin pantalla), ~5 s
+scripts/check.sh            # ruff + 62 pruebas en Linux (Qt sin pantalla), ~5 s
 uv run gcc-cli autoprueba   # flujo completo; deja recibo.png / .pdf / .escpos para revisar
 scripts/win.sh test         # copia a C:\dev\gcc-win y corre las pruebas con Python de Windows
 scripts/win.sh run          # abre la app en Windows
@@ -749,7 +882,7 @@ En orden sugerido:
 3. **Copias (anonimizadas) de la base de cada sede** → `gcc-cli importar-v1` con cada una en una carpeta temporal. Revisar el resumen y las advertencias.
 4. **Prueba en una VM limpia** con Windows 10 (VirtualBox, gratis): instalación con clics, asistente, actualización.
 5. **Piloto en una sede** con la v1 todavía instalada; revisar el cierre de caja 1–2 semanas. Después, sede por sede.
-6. **Canal de actualizaciones**: decidir entre un repo público solo para releases, Syncthing o USB (ver [sección 9](#9-actualizaciones)) y poner la URL en la configuración.
+6. **Publicar cada versión con una etiqueta** (`git tag vX.Y.Z && git push --tags`): las sedes con internet la reciben solas desde GitHub Releases (ver [sección 9](#9-actualizaciones)).
 7. **Recuperar el PIN olvidado**: hoy no hay un comando para eso. Agregar `gcc-cli cambiar-pin` (requiere acceso a la PC).
 8. **Diseño visual** (lo que quedó fuera del MVP):
    - tema con el color de la marca y botones de servicio con precio sugerido,
@@ -763,7 +896,7 @@ En orden sugerido:
    - pantalla de servicios en tabla (hoy es una lista de texto),
    - informe de auditoría.
 10. **Mantenimiento del CI**: actualizar las acciones que usan Node 20 (`actions/checkout`, `upload-artifact`, `setup-uv`) cuando salgan sus versiones nuevas.
-11. **Costos a vigilar**: en un repo privado, GitHub Actions da 2.000 minutos gratis al mes, y Windows cuenta doble (~5 min por push). Si se acercan al límite, ejecutar el job de Windows solo en etiquetas.
+11. **Costos**: el repo es público, así que GitHub Actions y Releases son gratis y sin límite de minutos para el CI de Linux y Windows. Lo único que no debe subirse nunca es una base real (`*.db` está en `.gitignore`) ni datos de clientes.
 
 ---
 

@@ -64,6 +64,23 @@ def test_write_manifest(tmp_path):
     assert data["sha256"] == hashlib.sha256(b"abc").hexdigest() and data["url"] == inst.name
 
 
+def test_absolute_url_for_github_releases(tmp_path, server):
+    """El CI publica latest.json con la URL fija de la etiqueta: aunque salga otra versión entre la
+    consulta y la descarga, el instalador y su SHA-256 siempre corresponden."""
+    root, base = server
+    inst = root / "gcc-setup-1.0.0.exe"
+    inst.write_bytes(b"abc")
+    fixed = f"{base}/descarga/v1.0.0/gcc-setup-1.0.0.exe"
+    updater.write_manifest(inst, "1.0.0", fixed)
+    rel = updater.check(f"{base}/latest.json", "0.2.0")
+    assert rel and rel.url == fixed
+
+
+def test_default_channel_is_public_github_releases(ctx):
+    url = ctx.settings.get("update.url")
+    assert url == "https://github.com/Bridamo98/invoicing-v2/releases/latest/download/latest.json"
+
+
 FORBIDDEN = ("PySide6", "win32print", "win32api", "win32con", "gcc.ui", "gcc.printing.render",
              "gcc.printing.printer", "gcc.platform")
 

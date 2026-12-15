@@ -9,6 +9,7 @@ from pathlib import Path
 
 from gcc.core import dates
 from gcc.db.connection import connect
+from gcc.services.billing import BILL_ROWS
 
 
 @dataclass
@@ -24,7 +25,8 @@ class PeriodReport:
     balances: int = 0
     refunds: int = 0
     items_delivered: int = 0
-    bills: list[tuple] = field(default_factory=list)
+    bills: list[sqlite3.Row] = field(default_factory=list)  # creadas en el periodo ('facturas generadas' v1)
+    delivered_bills: list[sqlite3.Row] = field(default_factory=list)  # con entregas en el periodo ('canceladas')
 
     @property
     def cash_total(self) -> int:
@@ -48,10 +50,15 @@ class PeriodReport:
 @dataclass
 class CurrentState:
     pending_bills: int = 0
-    pending_items: int = 0
+    pending_items: int = 0  # 'Cant. artículos en inventario' de la v1
     receivable: int = 0
     unclaimed_bills: int = 0
     unclaimed_days: int = 30
+    # Histórico completo (panel 'Estado de inventario actual' de la v1), sin facturas anuladas.
+    items_received_all: int = 0
+    billed_all: int = 0
+    items_delivered_all: int = 0
+    cash_all: int = 0  # todo lo recibido menos devoluciones (la v1 sumaba dos veces parte de esto)
 
 
 def period(con: sqlite3.Connection, rng: tuple[date, date], *, with_bills: bool = True) -> PeriodReport:
@@ -87,15 +94,15 @@ def period(con: sqlite3.Connection, rng: tuple[date, date], *, with_bills: bool 
         (start, end),
     ).fetchone()[0]
     if with_bills:
-        rep.bills = [
-            tuple(r)
-            for r in con.execute(
-                "SELECT b.id, b.created_at, c.name, b.total, b.status FROM bills b "
-                "JOIN clients c ON c.id = b.client_id WHERE b.created_at >= ? AND b.created_at < ? "
-                "ORDER BY b.id",
-                (start, end),
-            )
-        ]
+        rows = BILL_ROWS
+        rep.bills = con.execute(
+            f"{rows} WHERE b.created_at >= ? AND b.created_at < ? ORDER BY b.id", (start, end)
+        ).fetchall()
+        rep.delivered_bills = con.execute(
+            f"{rows} WHERE EXISTS (SELECT 1 FROM bill_items d WHERE d.bill_id = b.id "
+            "AND d.delivered_at >= ? AND d.delivered_at < ?) ORDER BY b.id",
+            (start, end),
+        ).fetchall()
     return rep
 
 
@@ -115,14 +122,19 @@ def current_state(con: sqlite3.Connection, today: date, unclaimed_days: int = 30
     st.unclaimed_bills = con.execute(
         "SELECT count(*) FROM bills WHERE status IN ('PENDING', 'PARTIAL') AND created_at < ?", (limit,)
     ).fetchone()[0]
+    st.items_received_all, st.items_delivered_all = con.execute(
+        "SELECT coalesce(sum(i.qty), 0), coalesce(sum(CASE WHEN i.delivered_at IS NOT NULL THEN i.qty END), 0) "
+        "FROM bill_items i JOIN bills b ON b.id = i.bill_id WHERE b.status <> 'VOID'"
+    ).fetchone()
+    st.billed_all = con.execute("SELECT coalesce(sum(total), 0) FROM bills WHERE status <> 'VOID'").fetchone()[0]
+    st.cash_all = con.execute("SELECT coalesce(sum(amount), 0) FROM payments").fetchone()[0]
     return st
 
 
 def unclaimed(con: sqlite3.Connection, today: date, days: int) -> list[sqlite3.Row]:
     limit = f"{(today - timedelta(days=days)).isoformat()} 00:00:00"
     return con.execute(
-        "SELECT b.id, b.created_at, c.phone, c.name, b.total FROM bills b JOIN clients c ON c.id = b.client_id "
-        "WHERE b.status IN ('PENDING', 'PARTIAL') AND b.created_at < ? ORDER BY b.created_at",
+        f"{BILL_ROWS} WHERE b.status IN ('PENDING', 'PARTIAL') AND b.created_at < ? ORDER BY b.created_at",
         (limit,),
     ).fetchall()
 

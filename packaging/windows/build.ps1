@@ -1,7 +1,9 @@
 # Compila gcc.exe + gcc-cli.exe (PyInstaller) y el instalador (Inno Setup) con latest.json.
 # Uso (en la copia de Windows, nunca sobre \\wsl.localhost):
-#   powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1 [-SinPruebas] [-SinInstalador]
-param([switch]$SinPruebas, [switch]$SinInstalador)
+#   powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1 [-SinPruebas] [-SinInstalador] [-UrlBase URL]
+# -UrlBase: carpeta pública donde quedará el instalador (el CI pasa la de la etiqueta en GitHub Releases);
+# sin ella, latest.json apunta al instalador por nombre relativo (sirve para carpeta compartida o USB).
+param([switch]$SinPruebas, [switch]$SinInstalador, [string]$UrlBase = '')
 $ErrorActionPreference = 'Stop'
 $Root = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 Set-Location $Root
@@ -37,5 +39,7 @@ $iscc = Find-Tool 'ISCC' @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
     "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")
 Invoke-Checked $iscc @("/DAppVersion=$version", '/Q', 'packaging\windows\gcc.iss')
 $setup = Resolve-Path "build\instalador\gcc-setup-$version.exe"
-Invoke-Checked 'build\dist\gcc\gcc-cli.exe' @('manifiesto', $setup, $version)
+$manifestArgs = @('manifiesto', $setup, $version)
+if ($UrlBase) { $manifestArgs += @('--url', "$($UrlBase.TrimEnd('/'))/gcc-setup-$version.exe") }
+Invoke-Checked 'build\dist\gcc\gcc-cli.exe' $manifestArgs
 Write-Host "Instalador: $setup"

@@ -12,8 +12,10 @@ from gcc.core import dates
 from gcc.core.rules import (
     STATUS_LABELS,
     BillingError,
+    DeliveryQuote,
     ItemInput,
     check_payment,
+    delivery_quote,
     status_after_delivery,
     validate_items,
     validate_phone,
@@ -76,6 +78,32 @@ class Bill:
     def qty_total(self) -> int:
         return sum(i.qty for i in self.items)
 
+    @property
+    def delivered_value(self) -> int:
+        return sum(i.value for i in self.items if i.delivered_at is not None)
+
+    @property
+    def credit(self) -> int:
+        """Abono disponible: lo pagado que todavía no cubre prendas entregadas ('abono can.' en la v1)."""
+        return 0 if self.status == "VOID" else max(self.paid - self.delivered_value, 0)
+
+    def quote(self, item_ids: list[int]) -> DeliveryQuote:
+        chosen = set(item_ids)
+        value = sum(i.value for i in self.pending_items if i.id in chosen)
+        return delivery_quote(value, self.paid, self.delivered_value, self.balance)
+
+
+# Columnas de cada factura en listados: lo mismo que mostraba la tabla 'Filtrar facturas' de la v1
+# (prendas, total, abonado, abono disponible, saldo, estado, fechas) pero calculado del libro de pagos.
+BILL_ROWS = (
+    "SELECT b.id, b.status, b.total, b.created_at, b.delivered_at, c.phone, c.name, "
+    "coalesce((SELECT sum(amount) FROM payments p WHERE p.bill_id = b.id AND p.kind <> 'REFUND'), 0) AS paid, "
+    "coalesce((SELECT sum(qty) FROM bill_items i WHERE i.bill_id = b.id), 0) AS qty, "
+    "coalesce((SELECT sum(value) FROM bill_items i WHERE i.bill_id = b.id AND i.delivered_at IS NOT NULL), 0) "
+    "AS delivered_value FROM bills b JOIN clients c ON c.id = b.client_id"
+)
+
+
 
 class Billing:
     def __init__(self, con: sqlite3.Connection, settings: Settings, clock: Callable[[], datetime] = datetime.now):
@@ -113,7 +141,16 @@ class Billing:
             return None
         return self.con.execute("SELECT id, phone, name FROM clients WHERE phone = ?", (p,)).fetchone()
 
-    def search_clients(self, text: str = "", limit: int = 200) -> list[sqlite3.Row]:
+    def name_conflict(self, phone: str, name: str) -> str | None:
+        """Si el teléfono ya es de un cliente con otro nombre, devuelve ese nombre (la v1 lo rechazaba;
+        aquí la interfaz pregunta si se actualiza el nombre)."""
+        row = self.find_client(phone)
+        new = name.strip().upper()
+        if row and new and row["name"] != new:
+            return row["name"]
+        return None
+
+    def search_clients(self, text: str = "", limit: int = 5000) -> list[sqlite3.Row]:
         like = f"%{text.strip()}%"
         return self.con.execute(
             "SELECT c.id, c.phone, c.name, count(b.id) AS bills, "
@@ -311,19 +348,15 @@ class Billing:
             self._audit("VOID", bill_id, f"motivo={reason.strip()} devolucion={refund}")
         return refund
 
-    def list_bills(
-        self,
-        *,
-        client_id: int | None = None,
-        status: str | None = None,
-        start: str | None = None,
-        end: str | None = None,
-        limit: int = 500,
-    ) -> list[sqlite3.Row]:
+    @staticmethod
+    def _bill_filters(client_id=None, phone=None, status=None, start=None, end=None) -> tuple[str, list]:
         where, args = [], []
         if client_id is not None:
             where.append("b.client_id = ?")
             args.append(client_id)
+        if phone:
+            where.append("c.phone = ?")
+            args.append("".join(ch for ch in phone if ch.isdigit()))
         if status:
             where.append("b.status = ?")
             args.append(status)
@@ -333,14 +366,43 @@ class Billing:
         if end:
             where.append("b.created_at < ?")
             args.append(end)
-        sql = (
-            "SELECT b.id, b.status, b.total, b.created_at, b.delivered_at, c.phone, c.name, "
-            "coalesce((SELECT sum(amount) FROM payments p WHERE p.bill_id = b.id AND p.kind <> 'REFUND'), 0) "
-            "AS paid, (SELECT sum(qty) FROM bill_items i WHERE i.bill_id = b.id) AS qty "
-            "FROM bills b JOIN clients c ON c.id = b.client_id"
-        )
-        if where:
-            sql += " WHERE " + " AND ".join(where)
-        sql += " ORDER BY b.id DESC LIMIT ?"
-        args.append(limit)
+        return (" WHERE " + " AND ".join(where)) if where else "", args
+
+    def list_bills(
+        self,
+        *,
+        client_id: int | None = None,
+        phone: str | None = None,
+        status: str | None = None,
+        start: str | None = None,
+        end: str | None = None,
+        limit: int | None = 500,
+    ) -> list[sqlite3.Row]:
+        where, args = self._bill_filters(client_id, phone, status, start, end)
+        sql = f"{BILL_ROWS}{where} ORDER BY b.id DESC"
+        if limit is not None:
+            sql += " LIMIT ?"
+            args.append(limit)
         return self.con.execute(sql, args).fetchall()
+
+    def bills_summary(self, **filters) -> dict[str, int]:
+        """Totales de un filtro de facturas (fila TOTALES de la v1). Las anuladas no suman dinero."""
+        where, args = self._bill_filters(**filters)
+        row = self.con.execute(
+            "SELECT count(*), coalesce(sum(qty), 0), "
+            "coalesce(sum(CASE WHEN status <> 'VOID' THEN total END), 0), "
+            "coalesce(sum(CASE WHEN status <> 'VOID' THEN paid END), 0), "
+            "coalesce(sum(CASE WHEN status <> 'VOID' THEN max(paid - delivered_value, 0) END), 0), "
+            "coalesce(sum(CASE WHEN status <> 'VOID' THEN total - paid END), 0) "
+            f"FROM ({BILL_ROWS}{where})",
+            args,
+        ).fetchone()
+        return dict(zip(("count", "qty", "total", "paid", "credit", "balance"), row, strict=True))
+
+    @staticmethod
+    def row_balance(row: sqlite3.Row) -> int:
+        return 0 if row["status"] == "VOID" else row["total"] - row["paid"]
+
+    @staticmethod
+    def row_credit(row: sqlite3.Row) -> int:
+        return 0 if row["status"] == "VOID" else max(row["paid"] - row["delivered_value"], 0)

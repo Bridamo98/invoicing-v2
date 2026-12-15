@@ -81,8 +81,8 @@ def test_main_window_flow(ready, qtbot, no_dialogs):
     c.deliver_all()
     assert c.bill.status == "DELIVERED" and c.bill.balance == 0
 
-    win.reports.generate()
-    assert "Dinero recibido: $50.000" in win.reports.summary.text()
+    win.reports.generate("hoy")
+    assert win.reports.r["cash"].text() == "<b>$50.000</b>"
     win.clients.search.setText("ANA")
     win.clients.timer.stop()  # el debounce no debe disparar después de cerrar la base del fixture
     win.clients.refresh()

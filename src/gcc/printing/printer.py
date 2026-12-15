@@ -78,10 +78,12 @@ class ReceiptPrinter:
         return render.html_to_image(receipt.render_html("cierre.html", ctx), width)
 
     # --- impresión ---
-    def print_bill(self, bill: Bill, copies: int | None = None) -> list[str]:
+    def print_bill(self, bill: Bill, copies: int | None = None, titles: list[str] | None = None) -> list[str]:
+        """Al facturar: RECIBO (+ COPIA). Al reimprimir desde Consultar se pasa titles=['COPIA'] (v1: 'CONSULTA - COPIA')."""
         cfg = self.settings.all()
-        n = copies if copies is not None else self.settings.get_int("ticket.copies", 2)
-        titles = list(COPY_TITLES[: max(1, min(n, 2))])
+        if titles is None:
+            n = copies if copies is not None else self.settings.get_int("ticket.copies", 2)
+            titles = list(COPY_TITLES[: max(1, min(n, 2))])
         done = []
         for title in titles:
             done.append(

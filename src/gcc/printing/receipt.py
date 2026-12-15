@@ -40,6 +40,7 @@ def bill_context(bill: Bill, cfg: dict[str, str], title: str, printed_at: dateti
         "paid": bill.paid,
         "balance": bill.balance,
         "status": bill.status_label,
+        "delivered_at": dates.show(bill.delivered_at) if bill.delivered_at else "",
         "void": bill.status == "VOID",
         "footer": cfg.get("ticket.footer", ""),
         "conditions": cfg.get("ticket.conditions", ""),
@@ -86,8 +87,11 @@ def bill_lines(ctx: dict, columns: int = 48) -> list[tuple[str, str]]:
         ("normal", f"Fecha: {ctx['created']}"),
         ("normal", f"Cliente: {ctx['client']}"),
         ("normal", f"Teléfono: {ctx['phone']}"),
-        ("normal", sep),
+        ("normal", f"Estado: {ctx['status']}"),
     ]
+    if ctx["delivered_at"]:
+        lines.append(("normal", f"Entregada: {ctx['delivered_at']}"))
+    lines.append(("normal", sep))
     for it in ctx["items"]:
         desc = f"{it['qty']} {it['service']} {it['description']}".strip()
         wrapped = textwrap.wrap(desc, columns - 12) or [""]

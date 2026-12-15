@@ -1,4 +1,7 @@
-"""Ventana principal: Facturar, Consultar, Clientes, Reportes y Configuración (funcional, sin estilo)."""
+"""Ventana principal: Facturar, Consultar, Clientes y facturas, Reportes y Configuración (funcional, sin estilo).
+
+Cada pantalla cubre lo que hacía la pantalla equivalente de la v1 (ver README, 'Equivalencias con la v1').
+"""
 
 from __future__ import annotations
 
@@ -25,6 +28,8 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QSpinBox,
+    QSplitter,
+    QTableWidget,
     QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
@@ -40,7 +45,7 @@ from gcc.db.migrations import latest_version
 from gcc.db.settings import PRINTER_MODES
 from gcc.platform import current as platform
 from gcc.services import reports, updater
-from gcc.services.billing import Bill
+from gcc.services.billing import Bill, Billing
 from gcc.services.security import hash_pin
 from gcc.ui.common import (
     MoneyEdit,
@@ -57,6 +62,27 @@ from gcc.ui.common import (
 
 log = logging.getLogger(__name__)
 
+# Columnas de los listados de facturas (Clientes y facturas, Reportes): las mismas de la v1.
+BILL_HEADERS = ["Factura", "Teléfono", "Cliente", "Prendas", "Total", "Abonado", "Abono disp.", "Saldo", "Estado",
+                "Creada", "Entregada"]
+
+
+def bill_row(billing: Billing, r) -> tuple:
+    return (billing.number(r["id"]), r["phone"], r["name"], r["qty"], money.fmt(r["total"]), money.fmt(r["paid"]),
+            money.fmt(Billing.row_credit(r)), money.fmt(Billing.row_balance(r)), STATUS_LABELS[r["status"]],
+            dates.show(r["created_at"]), dates.show(r["delivered_at"]))
+
+
+def fill_bills(table: QTableWidget, billing: Billing, rows) -> None:
+    fill_table(table, [bill_row(billing, r) for r in rows], [r["id"] for r in rows])
+
+
+def value_label(text: str = "") -> QLabel:
+    lbl = QLabel(text)
+    lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+    return lbl
+
 
 # ----------------------------------------------------------------------------- Facturar
 class InvoiceTab(QWidget):
@@ -66,14 +92,18 @@ class InvoiceTab(QWidget):
         lay = QVBoxLayout(self)
 
         client = QGroupBox("Cliente")
-        cf = QFormLayout(client)
+        cf = QGridLayout(client)
         self.phone = QLineEdit()
         self.phone.setPlaceholderText("Teléfono (Enter para buscar)")
+        find = QPushButton("Buscar")
         self.name = QLineEdit()
         self.client_state = QLabel("")
-        cf.addRow("Teléfono:", self.phone)
-        cf.addRow("Nombre:", self.name)
-        cf.addRow("", self.client_state)
+        cf.addWidget(QLabel("Teléfono:"), 0, 0)
+        cf.addWidget(self.phone, 0, 1)
+        cf.addWidget(find, 0, 2)
+        cf.addWidget(QLabel("Nombre:"), 1, 0)
+        cf.addWidget(self.name, 1, 1, 1, 2)
+        cf.addWidget(self.client_state, 2, 1, 1, 2)
         lay.addWidget(client)
 
         items = QGroupBox("Artículos")
@@ -83,28 +113,31 @@ class InvoiceTab(QWidget):
         self.qty.setRange(1, 999)
         self.service = QComboBox()
         self.description = QLineEdit()
-        self.description.setPlaceholderText("Descripción")
+        self.description.setPlaceholderText("Descripción (obligatoria)")
         self.value = MoneyEdit()
+        self.value.setToolTip("Valor de UNA prenda: el valor del artículo es cantidad × valor unitario")
         add = QPushButton("Agregar (Enter)")
         for w, label in ((self.qty, "Cant"), (self.service, "Servicio"), (self.description, None),
-                         (self.value, "Valor")):
+                         (self.value, "Valor unitario")):
             if label:
                 row.addWidget(QLabel(label))
             row.addWidget(w, 3 if w is self.description else 1)
         row.addWidget(add)
         il.addLayout(row)
-        self.table = make_table(["Cant", "Servicio", "Descripción", "Valor"])
+        self.table = make_table(["Cant", "Servicio", "Descripción", "Valor unitario", "Valor"])
         il.addWidget(self.table)
         remove = QPushButton("Quitar artículo seleccionado")
         il.addWidget(remove, alignment=Qt.AlignmentFlag.AlignLeft)
         lay.addWidget(items, 1)
 
         totals = QHBoxLayout()
+        self.qty_total = QLabel("0")
         self.total = QLabel("$0")
         self.deposit = MoneyEdit()
         self.balance = QLabel("$0")
         self.create_btn = QPushButton("Generar e imprimir (F9)")
-        for w, label in ((self.total, "Total:"), (self.deposit, "Abono:"), (self.balance, "Saldo:")):
+        for w, label in ((self.qty_total, "Total prendas:"), (self.total, "Total:"), (self.deposit, "Abono:"),
+                         (self.balance, "Saldo:")):
             totals.addWidget(QLabel(label))
             totals.addWidget(w)
         totals.addStretch()
@@ -112,8 +145,10 @@ class InvoiceTab(QWidget):
         lay.addLayout(totals)
 
         self.items: list[ItemInput] = []
+        self.units: list[int] = []
         self.phone.returnPressed.connect(self.lookup_client)
         self.phone.editingFinished.connect(self.lookup_client)
+        find.clicked.connect(self.lookup_client)
         self.service.currentIndexChanged.connect(self.suggest_price)
         for w in (self.description, self.value):
             w.returnPressed.connect(self.add_item)
@@ -141,12 +176,16 @@ class InvoiceTab(QWidget):
         elif self.phone.text().strip():
             self.client_state.setText("Cliente nuevo: escriba el nombre")
 
+    @guarded
     def add_item(self):
         if not self.service.currentText():
             return
-        item = ItemInput(self.qty.value(), self.service.currentText(), self.description.text().strip(),
-                         self.value.value())
-        self.items.append(item)
+        if not self.description.text().strip():
+            raise BillingError("Escriba la descripción del artículo")
+        unit = self.value.value()
+        qty = self.qty.value()
+        self.items.append(ItemInput(qty, self.service.currentText(), self.description.text().strip(), qty * unit))
+        self.units.append(unit)
         self.qty.setValue(1)
         self.description.clear()
         self.value.clear()
@@ -157,30 +196,42 @@ class InvoiceTab(QWidget):
         r = self.table.currentRow()
         if 0 <= r < len(self.items):
             del self.items[r]
+            del self.units[r]
             self.refresh()
 
     def refresh(self):
-        fill_table(self.table, [(i.qty, i.service, i.description, money.fmt(i.value)) for i in self.items])
+        fill_table(self.table, [(i.qty, i.service, i.description, money.fmt(u), money.fmt(i.value))
+                                for i, u in zip(self.items, self.units, strict=True)])
         self.update_totals()
 
     def update_totals(self):
         total = sum(i.value for i in self.items)
+        self.qty_total.setText(str(sum(i.qty for i in self.items)))
         self.total.setText(money.fmt(total))
         self.balance.setText(money.fmt(total - self.deposit.value()))
 
     @guarded
     def create(self):
-        if self.description.text().strip() or self.value.value():
+        if self.description.text().strip():
             self.add_item()  # lo que quedó escrito sin agregar
         b = self.win.ctx.billing
+        old = b.name_conflict(self.phone.text(), self.name.text())
+        if old and not confirm(
+            self, f"El teléfono {self.phone.text().strip()} ya es del cliente {old}.\n\n"
+                  f"¿Cambiar su nombre a {self.name.text().strip().upper()}?\n\n"
+                  "(No = revisar el teléfono o pulsar Buscar para usar el cliente guardado)"):
+            return
+        is_new = b.find_client(self.phone.text()) is None
         bid = b.create_bill(self.phone.text(), self.name.text(), list(self.items), self.deposit.value())
         bill = b.get(bid)
         self.clear()
-        self.win.status(f"Factura {bill.number} creada")
+        note = f" — cliente nuevo guardado: {bill.client_name} ({bill.phone})" if is_new else ""
+        self.win.status(f"Factura {bill.number} creada{note}")
         self.win.print_bill(bill)
 
     def clear(self):
         self.items.clear()
+        self.units.clear()
         self.refresh()
         for w in (self.phone, self.name, self.description):
             w.clear()
@@ -199,10 +250,14 @@ class ConsultTab(QWidget):
         top = QHBoxLayout()
         self.search = QLineEdit()
         self.search.setPlaceholderText("Número de factura o código de barras (Enter)")
+        find = QPushButton("Consultar")
         self.by_phone = QLineEdit()
         self.by_phone.setPlaceholderText("…o teléfono: facturas abiertas")
+        find_phone = QPushButton("Buscar")
         top.addWidget(self.search, 2)
+        top.addWidget(find)
         top.addWidget(self.by_phone, 1)
+        top.addWidget(find_phone)
         lay.addLayout(top)
         self.open_list = make_table(["Factura", "Fecha", "Total", "Saldo", "Estado"])
         self.open_list.setMaximumHeight(130)
@@ -212,17 +267,42 @@ class ConsultTab(QWidget):
         self.header = QLabel("Busque una factura")
         self.header.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lay.addWidget(self.header)
-        self.items = make_table(["Entregar", "Cant", "Servicio", "Descripción", "Valor", "Entregado"])
+        lay.addWidget(QLabel("Marque las prendas que se lleva el cliente:"))
+        self.items = make_table(["Entregar", "Cant", "Servicio", "Descripción", "Valor", "Estado", "Entregado"])
         lay.addWidget(self.items, 2)
         self.payments = make_table(["Fecha", "Tipo", "Valor"])
-        self.payments.setMaximumHeight(120)
+        self.payments.setMaximumHeight(110)
         lay.addWidget(self.payments)
+
+        # Calculadora de entrega parcial (v1: 'Cancelación parcial') y de cambio (v1: 'Dinero recibido/Cambio').
+        calc = QHBoxLayout()
+        part = QGroupBox("Entrega parcial")
+        pf = QFormLayout(part)
+        self.q_selected = value_label("$0")
+        self.q_credit = value_label("$0")
+        self.q_to_pay = value_label("$0")
+        self.q_credit_after = value_label("$0")
+        self.q_balance_after = value_label("$0")
+        pf.addRow("Valor de prendas marcadas:", self.q_selected)
+        pf.addRow("Abono disponible:", self.q_credit)
+        pf.addRow("<b>A cobrar por estas prendas:</b>", self.q_to_pay)
+        pf.addRow("Abono disponible después:", self.q_credit_after)
+        pf.addRow("Saldo después de la entrega:", self.q_balance_after)
+        calc.addWidget(part, 2)
+        change = QGroupBox("Cambio")
+        chf = QFormLayout(change)
+        self.received = MoneyEdit()
+        self.change = value_label("$0")
+        chf.addRow("Dinero recibido:", self.received)
+        chf.addRow("Cambio:", self.change)
+        calc.addWidget(change, 1)
+        lay.addLayout(calc)
 
         actions = QGridLayout()
         self.pay_amount = MoneyEdit()
         pay = QPushButton("Abonar")
         self.deliver_amount = MoneyEdit()
-        deliver_sel = QPushButton("Entregar seleccionados")
+        deliver_sel = QPushButton("Entregar marcadas")
         deliver_all = QPushButton("Entregar todo y saldar")
         reprint = QPushButton("Reimprimir (Ctrl+P)")
         preview = QPushButton("Vista previa")
@@ -240,8 +320,13 @@ class ConsultTab(QWidget):
         lay.addLayout(actions)
 
         self.search.returnPressed.connect(self.do_search)
+        find.clicked.connect(self.do_search)
         self.by_phone.returnPressed.connect(self.do_phone)
+        find_phone.clicked.connect(self.do_phone)
         self.open_list.cellDoubleClicked.connect(lambda *_: self.load(row_data(self.open_list)))
+        self.items.itemChanged.connect(self.update_quote)
+        for w in (self.received, self.deliver_amount, self.pay_amount):
+            w.textChanged.connect(self.update_change)
         pay.clicked.connect(self.pay)
         deliver_sel.clicked.connect(self.deliver_selected)
         deliver_all.clicked.connect(self.deliver_all)
@@ -249,6 +334,7 @@ class ConsultTab(QWidget):
         preview.clicked.connect(self.preview)
         pdf.clicked.connect(self.save_pdf)
         void.clicked.connect(self.void)
+        self.pay_btn, self.deliver_sel_btn, self.deliver_all_btn, self.void_btn = pay, deliver_sel, deliver_all, void
         self.actions_widgets = [pay, deliver_sel, deliver_all, reprint, preview, pdf, void]
         self.set_enabled(False)
 
@@ -289,29 +375,40 @@ class ConsultTab(QWidget):
         b = self.bill
         extra = f" — Anulada: {b.void_reason}" if b.status == "VOID" else ""
         self.header.setText(
-            f"<b>Factura {b.number}</b> — {b.status_label}{extra}<br>"
+            f"<b>Factura {b.number}</b> — Estado: <b>{b.status_label}</b>{extra}<br>"
             f"Cliente: <b>{b.client_name}</b> ({b.phone}) — Creada: {dates.show(b.created_at)} — "
             f"Entregada: {dates.show(b.delivered_at)}<br>"
-            f"Total: <b>{money.fmt(b.total)}</b> — Pagado: {money.fmt(b.paid)} — Saldo: <b>{money.fmt(b.balance)}</b>"
+            f"Prendas: {b.qty_total} — Total: <b>{money.fmt(b.total)}</b> — Abonado: {money.fmt(b.paid)} — "
+            f"Abono disponible: {money.fmt(b.credit)} — Saldo: <b>{money.fmt(b.balance)}</b>"
         )
+        open_bill = b.status not in ("VOID", "DELIVERED")
+        self.items.blockSignals(True)
         self.items.setRowCount(len(b.items))
         for r, it in enumerate(b.items):
             check = QTableWidgetItem()
-            if it.delivered_at is None and b.status not in ("VOID", "DELIVERED"):
+            if it.delivered_at is None and open_bill:
                 check.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
                 check.setCheckState(Qt.CheckState.Unchecked)
             else:
                 check.setFlags(Qt.ItemFlag.ItemIsEnabled)
             check.setData(Qt.ItemDataRole.UserRole, it.id)
             self.items.setItem(r, 0, check)
-            for c, v in enumerate((it.qty, it.service, it.description, money.fmt(it.value),
+            state = "Entregado" if it.delivered_at else "Sin entregar"
+            for c, v in enumerate((it.qty, it.service, it.description, money.fmt(it.value), state,
                                    dates.show(it.delivered_at)), start=1):
                 self.items.setItem(r, c, QTableWidgetItem(str(v)))
+        self.items.blockSignals(False)
         fill_table(self.payments, [(dates.show(p.created_at), KIND_LABELS[p.kind], money.fmt(p.amount))
                                    for p in b.payments])
         self.pay_amount.clear()
-        self.deliver_amount.setValue(b.balance)
+        self.received.clear()
         self.set_enabled(True)
+        # Igual que en la v1: a una factura entregada o anulada ya no se le abona, entrega ni anula otra vez.
+        self.pay_btn.setEnabled(open_bill)
+        self.deliver_sel_btn.setEnabled(open_bill)
+        self.deliver_all_btn.setEnabled(open_bill)
+        self.void_btn.setEnabled(b.status != "VOID")
+        self.update_quote()
 
     def selected_items(self) -> list[int]:
         ids = []
@@ -320,6 +417,26 @@ class ConsultTab(QWidget):
             if it.flags() & Qt.ItemFlag.ItemIsUserCheckable and it.checkState() == Qt.CheckState.Checked:
                 ids.append(int(it.data(Qt.ItemDataRole.UserRole)))
         return ids
+
+    def update_quote(self, *_):
+        if self.bill is None:
+            return
+        ids = self.selected_items()
+        q = self.bill.quote(ids)
+        self.q_selected.setText(money.fmt(q.selected_value))
+        self.q_credit.setText(money.fmt(q.credit))
+        self.q_to_pay.setText(f"<b>{money.fmt(q.to_pay)}</b>")
+        self.q_credit_after.setText(money.fmt(q.credit_after))
+        self.q_balance_after.setText(money.fmt(q.balance_after))
+        # Sin prendas marcadas se sugiere el saldo completo (para 'Entregar todo y saldar').
+        self.deliver_amount.setValue(q.to_pay if ids else self.bill.balance)
+        self.update_change()
+
+    def update_change(self, *_):
+        due = self.deliver_amount.value() or self.pay_amount.value()
+        received = self.received.value()
+        diff = received - due
+        self.change.setText(money.fmt(diff) if diff >= 0 or not received else f"Faltan {money.fmt(-diff)}")
 
     def reload(self):
         if self.bill:
@@ -351,11 +468,11 @@ class ConsultTab(QWidget):
 
     def reprint(self):
         if self.bill:
-            self.win.print_bill(self.win.ctx.billing.get(self.bill.id), copies=1)
+            self.win.print_bill(self.win.ctx.billing.get(self.bill.id), titles=["COPIA"])
 
     @guarded
     def preview(self):
-        show_image(self, self.win.ctx.printer.bill_image(self.win.ctx.billing.get(self.bill.id)))
+        show_image(self, self.win.ctx.printer.bill_image(self.win.ctx.billing.get(self.bill.id), "COPIA"))
 
     @guarded
     def save_pdf(self):
@@ -376,46 +493,101 @@ class ConsultTab(QWidget):
         self.reload()
 
 
-# ----------------------------------------------------------------------------- Clientes
+# ----------------------------------------------------------------------------- Clientes y facturas
 class ClientsTab(QWidget):
+    """v1 'Clientes y Facturas': filtrar clientes, editar cliente y filtrar facturas con fila de totales."""
+
+    MAX_ROWS = 1000
+
     def __init__(self, win: MainWindow):
         super().__init__()
         self.win = win
-        lay = QVBoxLayout(self)
+        outer = QHBoxLayout(self)
+        split = QSplitter()
+        outer.addWidget(split)
+
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.addWidget(QLabel("<b>CLIENTES</b>"))
         self.search = QLineEdit()
         self.search.setPlaceholderText("Buscar por teléfono o nombre")
-        lay.addWidget(self.search)
+        ll.addWidget(self.search)
         self.table = make_table(["Teléfono", "Nombre", "Facturas", "Abiertas"])
-        lay.addWidget(self.table, 2)
-        row = QHBoxLayout()
+        ll.addWidget(self.table, 1)
+        self.count = QLabel("")
+        ll.addWidget(self.count)
         edit = QPushButton("Editar cliente…")
-        row.addWidget(edit)
-        row.addStretch()
-        lay.addLayout(row)
-        lay.addWidget(QLabel("Facturas del cliente (doble clic para abrir):"))
-        self.bills = make_table(["Factura", "Fecha", "Total", "Pagado", "Estado"])
-        lay.addWidget(self.bills, 1)
+        ll.addWidget(edit)
+        split.addWidget(left)
+
+        right = QWidget()
+        rl = QVBoxLayout(right)
+        rl.addWidget(QLabel("<b>FACTURAS</b> (doble clic para abrir)"))
+        filters = QHBoxLayout()
+        self.bill_phone = QLineEdit()
+        self.bill_phone.setPlaceholderText("Teléfono exacto (vacío = todos)")
+        self.bill_status = QComboBox()
+        self.bill_status.addItem("Todos los estados", "")
+        for k, label in STATUS_LABELS.items():
+            self.bill_status.addItem(label, k)
+        show_all = QPushButton("Ver todas")
+        for w in (QLabel("Teléfono:"), self.bill_phone, QLabel("Estado:"), self.bill_status, show_all):
+            filters.addWidget(w)
+        filters.addStretch()
+        rl.addLayout(filters)
+        self.bills = make_table(BILL_HEADERS)
+        rl.addWidget(self.bills, 1)
+        self.totals = QLabel("")
+        self.totals.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        rl.addWidget(self.totals)
+        split.addWidget(right)
+        split.setStretchFactor(0, 2)
+        split.setStretchFactor(1, 5)
+        split.setSizes([430, 870])
+
         self.timer = QTimer(self, singleShot=True, interval=200)
         self.timer.timeout.connect(self.refresh)
         self.search.textChanged.connect(lambda: self.timer.start())
-        self.table.itemSelectionChanged.connect(self.show_bills)
+        self.table.itemSelectionChanged.connect(self.client_selected)
         self.bills.cellDoubleClicked.connect(lambda *_: self.win.open_bill(row_data(self.bills)))
+        self.bill_phone.returnPressed.connect(self.show_bills)
+        self.bill_phone.editingFinished.connect(self.show_bills)
+        self.bill_status.currentIndexChanged.connect(self.show_bills)
+        show_all.clicked.connect(self.show_all)
         edit.clicked.connect(self.edit)
 
     def refresh(self):
         rows = self.win.ctx.billing.search_clients(self.search.text())
         fill_table(self.table, [(r["phone"], r["name"], r["bills"], r["open_bills"]) for r in rows],
                    [dict(r) for r in rows])
+        self.count.setText(f"{len(rows)} clientes")
+        self.show_bills()
+
+    def client_selected(self):
+        c = row_data(self.table)
+        if c:
+            self.bill_phone.setText(c["phone"])
+            self.show_bills()
+
+    def show_all(self):
+        self.bill_phone.clear()
+        self.bill_status.setCurrentIndex(0)
+        self.show_bills()
+
+    def filters(self) -> dict:
+        return {"phone": self.bill_phone.text().strip() or None, "status": self.bill_status.currentData() or None}
 
     def show_bills(self):
-        c = row_data(self.table)
-        if not c:
-            return
-        rows = self.win.ctx.billing.list_bills(client_id=c["id"])
-        fill_table(self.bills, [
-            (self.win.ctx.billing.number(r["id"]), dates.show(r["created_at"]), money.fmt(r["total"]),
-             money.fmt(r["paid"]), STATUS_LABELS[r["status"]]) for r in rows
-        ], [r["id"] for r in rows])
+        b = self.win.ctx.billing
+        f = self.filters()
+        fill_bills(self.bills, b, b.list_bills(**f, limit=self.MAX_ROWS))
+        t = b.bills_summary(**f)
+        more = f" (se muestran las {self.MAX_ROWS} más recientes)" if t["count"] > self.MAX_ROWS else ""
+        self.totals.setText(
+            f"<b>TOTALES</b>: {t['count']} facturas{more} — Prendas: {t['qty']} — Total: {money.fmt(t['total'])} — "
+            f"Abonado: {money.fmt(t['paid'])} — Abono disp.: {money.fmt(t['credit'])} — "
+            f"Saldo: <b>{money.fmt(t['balance'])}</b>"
+        )
 
     @guarded
     def edit(self):
@@ -428,80 +600,159 @@ class ClientsTab(QWidget):
         name, ok = QInputDialog.getText(self, "Editar cliente", "Nombre:", text=c["name"])
         if not ok:
             return
+        if phone.strip() == c["phone"] and name.strip().upper() == c["name"]:
+            raise BillingError("No hay cambios en el cliente")
         self.win.ctx.billing.update_client(c["id"], phone, name)
+        self.win.status("Cliente editado correctamente")
         self.refresh()
 
 
 # ----------------------------------------------------------------------------- Reportes
 class ReportsTab(QWidget):
+    """v1 'Reportes': botones de día/semana/mes/año (actual y anterior), rango manual, facturas generadas,
+    facturas con entregas, totales del periodo y estado de inventario actual."""
+
+    QUICK = (("DÍA", "hoy", "ayer"), ("SEMANA", "semana", "semana_pasada"), ("MES", "mes", "mes_pasado"),
+             ("AÑO", "ano", "ano_pasado"))
+
     def __init__(self, win: MainWindow):
         super().__init__()
         self.win = win
         self.report: reports.PeriodReport | None = None
         self.state: reports.CurrentState | None = None
+        self.last_kind = "hoy"
         lay = QVBoxLayout(self)
+
         top = QHBoxLayout()
-        self.kind = QComboBox()
-        for k, label in dates.RANGE_LABELS.items():
-            self.kind.addItem(label, k)
-        self.kind.addItem("Personalizado", "custom")
+        self.quick: dict[str, QPushButton] = {}
+        for title, current, past in self.QUICK:
+            box = QGroupBox(title)
+            bl = QHBoxLayout(box)
+            for kind, text in ((current, "Actual"), (past, "Anterior")):
+                b = QPushButton(text)
+                b.clicked.connect(lambda _=False, k=kind: self.generate(k))
+                bl.addWidget(b)
+                self.quick[kind] = b
+            top.addWidget(box)
+        manual = QGroupBox("RANGO MANUAL")
+        ml = QHBoxLayout(manual)
         self.first = QDateEdit(QDate.currentDate())
         self.last = QDateEdit(QDate.currentDate())
         for d in (self.first, self.last):
             d.setCalendarPopup(True)
             d.setDisplayFormat("dd/MM/yyyy")
         gen = QPushButton("Generar")
+        for w in (QLabel("Desde"), self.first, QLabel("Hasta"), self.last, gen):
+            ml.addWidget(w)
+        top.addWidget(manual)
+        top.addStretch()
+        lay.addLayout(top)
+
+        tools = QHBoxLayout()
         prn = QPushButton("Imprimir cierre")
         unc = QPushButton("Sin reclamar…")
         cons = QPushButton("Consolidado de sedes…")
-        for w in (QLabel("Periodo:"), self.kind, QLabel("Desde:"), self.first, QLabel("Hasta:"), self.last, gen, prn,
-                  unc, cons):
-            top.addWidget(w)
-        top.addStretch()
-        lay.addLayout(top)
-        self.summary = QLabel()
-        self.summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        lay.addWidget(self.summary)
-        self.table = make_table(["Factura", "Fecha", "Cliente", "Total", "Estado"])
-        lay.addWidget(self.table, 1)
-        gen.clicked.connect(self.generate)
+        self.period_label = QLabel("")
+        tools.addWidget(self.period_label, 1)
+        for w in (prn, unc, cons):
+            tools.addWidget(w)
+        lay.addLayout(tools)
+
+        body = QHBoxLayout()
+        tables = QVBoxLayout()
+        self.created_label = QLabel("<b>FACTURAS GENERADAS</b>")
+        tables.addWidget(self.created_label)
+        self.table = make_table(BILL_HEADERS)
+        tables.addWidget(self.table, 1)
+        tables.addWidget(QLabel("<b>FACTURAS CON ENTREGAS</b> (entregadas o con entrega parcial en el periodo)"))
+        self.delivered_table = make_table(BILL_HEADERS)
+        tables.addWidget(self.delivered_table, 1)
+        body.addLayout(tables, 3)
+
+        side = QVBoxLayout()
+        res = QGroupBox("RESULTADOS DEL PERIODO")
+        rf = QFormLayout(res)
+        self.r = {k: value_label() for k in ("bills", "items_received", "billed", "deposits", "items_delivered",
+                                             "balances", "voided", "refunds", "cash")}
+        rf.addRow("<b>Facturación / ingreso</b>", QLabel(""))
+        rf.addRow("Facturas generadas:", self.r["bills"])
+        rf.addRow("Cant. artículos ingresados:", self.r["items_received"])
+        rf.addRow("Dinero facturado:", self.r["billed"])
+        rf.addRow("Abonos recibidos:", self.r["deposits"])
+        rf.addRow("<b>Entrega / salida</b>", QLabel(""))
+        rf.addRow("Cant. artículos entregados:", self.r["items_delivered"])
+        rf.addRow("Dinero recibido al entregar:", self.r["balances"])
+        rf.addRow("<b>Resumen</b>", QLabel(""))
+        rf.addRow("Facturas anuladas:", self.r["voided"])
+        rf.addRow("Devoluciones:", self.r["refunds"])
+        rf.addRow("<b>Total dinero ingresado:</b>", self.r["cash"])
+        side.addWidget(res)
+        st = QGroupBox("ESTADO DE INVENTARIO ACTUAL (hasta hoy)")
+        sf = QFormLayout(st)
+        self.s = {k: value_label() for k in ("items_received_all", "billed_all", "pending_items",
+                                             "items_delivered_all", "cash_all", "pending_bills", "receivable",
+                                             "unclaimed")}
+        sf.addRow("Cant. artículos ingresados:", self.s["items_received_all"])
+        sf.addRow("Dinero facturado:", self.s["billed_all"])
+        sf.addRow("Cant. artículos en inventario:", self.s["pending_items"])
+        sf.addRow("Cant. artículos entregados:", self.s["items_delivered_all"])
+        sf.addRow("Dinero ingresado:", self.s["cash_all"])
+        sf.addRow("Facturas pendientes:", self.s["pending_bills"])
+        sf.addRow("Por cobrar:", self.s["receivable"])
+        sf.addRow("Sin reclamar:", self.s["unclaimed"])
+        side.addWidget(st)
+        side.addStretch()
+        body.addLayout(side, 1)
+        lay.addLayout(body, 1)
+
+        gen.clicked.connect(lambda: self.generate("custom"))
         prn.clicked.connect(self.print_report)
         unc.clicked.connect(self.show_unclaimed)
         cons.clicked.connect(self.consolidated)
-        self.table.cellDoubleClicked.connect(lambda *_: self.win.open_bill(row_data(self.table)))
-        self.kind.currentIndexChanged.connect(self.toggle_dates)
-        self.toggle_dates()
+        for t in (self.table, self.delivered_table):
+            t.cellDoubleClicked.connect(lambda *_, t=t: self.win.open_bill(row_data(t)))
 
-    def toggle_dates(self):
-        custom = self.kind.currentData() == "custom"
-        self.first.setEnabled(custom)
-        self.last.setEnabled(custom)
-
-    def range(self) -> tuple[date, date]:
-        if self.kind.currentData() == "custom":
+    def range(self, kind: str | None = None) -> tuple[date, date]:
+        kind = kind or self.last_kind
+        if kind == "custom":
             return dates.custom_range(self.first.date().toPython(), self.last.date().toPython())
-        return dates.date_range(self.kind.currentData(), self.win.ctx.clock().date())
+        return dates.date_range(kind, self.win.ctx.clock().date())
+
+    def refresh_state(self):
+        st = self.state = reports.current_state(self.win.ctx.con, self.win.ctx.clock().date(),
+                                                self.win.ctx.settings.get_int("reports.unclaimed_days", 30))
+        self.s["items_received_all"].setText(str(st.items_received_all))
+        self.s["billed_all"].setText(money.fmt(st.billed_all))
+        self.s["pending_items"].setText(str(st.pending_items))
+        self.s["items_delivered_all"].setText(str(st.items_delivered_all))
+        self.s["cash_all"].setText(money.fmt(st.cash_all))
+        self.s["pending_bills"].setText(str(st.pending_bills))
+        self.s["receivable"].setText(money.fmt(st.receivable))
+        self.s["unclaimed"].setText(f"{st.unclaimed_bills} (más de {st.unclaimed_days} días)")
 
     @guarded
-    def generate(self):
+    def generate(self, kind: str | None = None):
+        kind = kind or self.last_kind
+        rng = self.range(kind)
+        self.last_kind = kind
         con = self.win.ctx.con
-        r = self.report = reports.period(con, self.range())
+        r = self.report = reports.period(con, rng)
         r.branch = self.win.ctx.settings.get("branch.name")
-        s = self.state = reports.current_state(con, self.win.ctx.clock().date(),
-                                               self.win.ctx.settings.get_int("reports.unclaimed_days", 30))
-        self.summary.setText(
-            f"<b>{r.label}</b><br>"
-            f"Facturas: {r.bills_count} por {money.fmt(r.bills_total)} — Prendas recibidas: {r.items_received} — "
-            f"Entregadas: {r.items_delivered} — Anuladas: {r.voided_count}<br>"
-            f"Abonos: {money.fmt(r.deposits)} — Pagos al entregar: {money.fmt(r.balances)} — "
-            f"Devoluciones: {money.fmt(r.refunds)} — <b>Dinero recibido: {money.fmt(r.cash_total)}</b><br>"
-            f"Hoy: {s.pending_bills} facturas pendientes, {s.pending_items} prendas por entregar, "
-            f"por cobrar {money.fmt(s.receivable)}, {s.unclaimed_bills} sin reclamar &gt;{s.unclaimed_days} días"
-        )
-        fill_table(self.table, [
-            (self.win.ctx.billing.number(b[0]), dates.show(b[1]), b[2], money.fmt(b[3]), STATUS_LABELS[b[4]])
-            for b in r.bills
-        ], [b[0] for b in r.bills])
+        title = "Rango manual" if kind == "custom" else dates.RANGE_LABELS[kind]
+        self.period_label.setText(f"<b>{title}</b>: {r.label}")
+        self.r["bills"].setText(str(r.bills_count))
+        self.r["items_received"].setText(str(r.items_received))
+        self.r["billed"].setText(money.fmt(r.bills_total))
+        self.r["deposits"].setText(money.fmt(r.deposits))
+        self.r["items_delivered"].setText(str(r.items_delivered))
+        self.r["balances"].setText(money.fmt(r.balances))
+        self.r["voided"].setText(str(r.voided_count))
+        self.r["refunds"].setText(money.fmt(r.refunds))
+        self.r["cash"].setText(f"<b>{money.fmt(r.cash_total)}</b>")
+        self.created_label.setText("<b>FACTURAS GENERADAS</b>")
+        fill_bills(self.table, self.win.ctx.billing, r.bills)
+        fill_bills(self.delivered_table, self.win.ctx.billing, r.delivered_bills)
+        self.refresh_state()
 
     @guarded
     def print_report(self):
@@ -512,10 +763,8 @@ class ReportsTab(QWidget):
     def show_unclaimed(self):
         days = self.win.ctx.settings.get_int("reports.unclaimed_days", 30)
         rows = reports.unclaimed(self.win.ctx.con, self.win.ctx.clock().date(), days)
-        fill_table(self.table, [(self.win.ctx.billing.number(r["id"]), dates.show(r["created_at"]),
-                                 f"{r['name']} ({r['phone']})", money.fmt(r["total"]), "Sin reclamar")
-                                for r in rows], [r["id"] for r in rows])
-        self.summary.setText(f"<b>{len(rows)} facturas sin reclamar hace más de {days} días</b>")
+        fill_bills(self.table, self.win.ctx.billing, rows)
+        self.created_label.setText(f"<b>{len(rows)} FACTURAS SIN RECLAMAR</b> hace más de {days} días")
 
     @guarded
     def consolidated(self):
@@ -667,7 +916,7 @@ class SettingsTab(QWidget):
         current = "\n".join(f"{r['name']};{r['default_price'] or ''};{'si' if r['active'] else 'no'}"
                             for r in b.services(include_inactive=True))
         text, ok = QInputDialog.getMultiLineText(
-            self, "Servicios", "Un servicio por línea: nombre;precio sugerido;activo(si/no)", current)
+            self, "Servicios", "Un servicio por línea: nombre;precio unitario sugerido;activo(si/no)", current)
         if not ok:
             return
         for line in text.splitlines():
@@ -761,11 +1010,11 @@ class MainWindow(QMainWindow):
         self.reports = ReportsTab(self)
         self.settings_tab = SettingsTab(self)
         for w, label in ((self.invoice, "Facturar (F2)"), (self.consult, "Consultar (F3)"),
-                         (self.clients, "Clientes (F4)"), (self.reports, "Reportes (F5)"),
+                         (self.clients, "Clientes y facturas (F4)"), (self.reports, "Reportes (F5)"),
                          (self.settings_tab, "Configuración")):
             self.tabs.addTab(w, label)
         self.setCentralWidget(self.tabs)
-        self.resize(1200, 720)
+        self.resize(1280, 800)
         self.refresh_title()
         for key, fn in (("F2", lambda: self.go(0, self.invoice.phone)), ("F3", lambda: self.go(1, self.consult.search)),
                         ("F4", lambda: self.go(2, self.clients.search)), ("F5", lambda: self.go(3, None)),
@@ -790,9 +1039,12 @@ class MainWindow(QMainWindow):
             focus.setFocus()
 
     def tab_changed(self, index: int):
-        if self.tabs.widget(index) is self.clients:
+        w = self.tabs.widget(index)
+        if w is self.clients:
             self.clients.refresh()
-        if self.tabs.widget(index) is not self.settings_tab:
+        if w is self.reports:
+            self.reports.generate()  # como la v1: al entrar ya se ve el estado actual (y el último periodo)
+        if w is not self.settings_tab:
             self.settings_tab.lock()
 
     def open_bill(self, bill_id):
@@ -805,11 +1057,11 @@ class MainWindow(QMainWindow):
         self.settings_tab.load()
         self.refresh_title()
 
-    def print_bill(self, bill: Bill, copies: int | None = None):
+    def print_bill(self, bill: Bill, copies: int | None = None, titles: list[str] | None = None):
         from gcc.printing.printer import PrintError
 
         try:
-            for msg in self.ctx.printer.print_bill(bill, copies):
+            for msg in self.ctx.printer.print_bill(bill, copies, titles):
                 self.status(msg)
         except PrintError as e:
             error(self, f"La factura quedó guardada, pero no se pudo imprimir:\n{e}\n\nPuede reimprimir desde Consultar.")

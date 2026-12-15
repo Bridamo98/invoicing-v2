@@ -12,6 +12,9 @@ from pathlib import Path
 
 from gcc.db.connection import transaction
 
+# Canal oficial: GitHub Releases del repo público. Sin internet la consulta falla en silencio (~3 s).
+DEFAULT_UPDATE_URL = "https://github.com/Bridamo98/invoicing-v2/releases/latest/download/latest.json"
+
 DEFAULTS: dict[str, str] = {
     "business.name": "",
     "business.subtitle": "",
@@ -35,7 +38,7 @@ DEFAULTS: dict[str, str] = {
     "backup.keep_monthly": "12",
     "backup.extra_dir": "",
     "reports.unclaimed_days": "30",
-    "update.url": "",
+    "update.url": DEFAULT_UPDATE_URL,
     "setup.completed": "0",
 }
 
