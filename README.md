@@ -21,7 +21,8 @@ Reemplaza a la v1 (repo [`Bridamo98/invoicing`](https://github.com/Bridamo98/inv
 3. [Cómo está construido el código](#3-cómo-está-construido-el-código)
 4. [Modelo de datos y reglas de negocio](#4-modelo-de-datos-y-reglas-de-negocio)
 5. [Impresión](#5-impresión)
-6. [Instalar en una PC que no tiene nada](#6-instalar-en-una-pc-que-no-tiene-nada)
+6. [Instalación, actualización y reinstalación](#6-instalación-actualización-y-reinstalación)
+   - [6.1 Antes de empezar](#61-antes-de-empezar) · [6.2 Qué escenario es](#62-qué-escenario-es) · [6.3 Paso a paso](#63-instalación-paso-a-paso) · [6.4 Impresora](#64-impresora-con-y-sin-driver) · [6.5 Datos](#65-datos-al-instalar-sin-base-con-la-v1-o-con-un-respaldo) · [6.6 Actualizar](#66-actualizar) · [6.7 Reinstalar](#67-reinstalar-desinstalar-y-volver-a-instalar) · [6.8 Empezar de cero](#68-empezar-de-cero-en-una-pc-que-ya-tenía-la-v2) · [6.9 Verificación](#69-verificación-después-de-instalar) · [6.10 Silenciosa](#610-instalación-silenciosa-remota-o-en-otro-disco) · [6.11 Problemas](#611-problemas-durante-la-instalación)
 7. [Migrar una sede que usa la v1](#7-migrar-una-sede-que-usa-la-v1)
 8. [Respaldos, restauración y cambio de PC](#8-respaldos-restauración-y-cambio-de-pc)
 9. [Actualizaciones](#9-actualizaciones)
@@ -558,67 +559,277 @@ La fuente DejaVu Sans va incluida, así que el recibo sale igual en Linux y en W
 
 ---
 
-## 6. Instalar en una PC que no tiene nada
+## 6. Instalación, actualización y reinstalación
 
-### Requisitos
+Manual para quien instala en una sede. Primero leer [6.1](#61-antes-de-empezar) y buscar la situación en [6.2](#62-qué-escenario-es); cada escenario remite a sus pasos.
 
-- Windows 10 u 11 de **64 bits**. Con Windows 7/8 no funciona; ver [Próximos pasos](#14-próximos-pasos).
-- ~150 MB libres.
-- No hace falta Python, internet ni permisos de administrador para el programa. El driver de la impresora sí puede pedirlos.
+### 6.1 Antes de empezar
 
-### Paso a paso: sede nueva desde cero
+**Requisitos de la PC**
 
-1. **Conseguir el instalador** `gcc-setup-X.Y.Z.exe`, por una de estas vías:
-   - En GitHub → Actions → la última ejecución de `ci` → artefacto **instalador**. En una versión etiquetada `vX.Y.Z` también aparece en *Releases*.
-   - Compilarlo uno mismo (ver [sección 12](#12-desarrollo-entorno-y-ciclo-de-trabajo)).
-   - Copiarlo en una USB.
-2. **Conectar la impresora térmica por USB y encenderla.** No hace falta instalar su driver: el paso 3 lo revisa y lo instala (ver [sección 5](#revisar-e-instalar-la-impresora-con-un-clic)). Instalación manual, solo si el asistente no la encuentra:
-   - Opción A: el driver del fabricante (`POS Printer Driver Setup V7.17_02.exe`, en `SmartPos Drivers\`). Es un instalador Inno; en silencio: `"POS Printer Driver Setup V7.17_02.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART`.
-   - Opción B, sin driver del fabricante: con la impresora USB conectada, en PowerShell **como administrador**:
-     ```powershell
-     Get-PrinterPort | Where-Object Name -like 'USB*'
-     ```
-     ```powershell
-     Add-Printer -Name "POS-RAW" -DriverName "Generic / Text Only" -PortName "USB001"
-     ```
-     (usar el puerto USB que corresponda a la impresora).
-3. **Ejecutar el instalador**: siguiente → instalar. Queda en `C:\GCC\app`, con acceso directo en el escritorio. Al final, con la casilla **"Revisar e instalar la impresora térmica"** marcada, se abre el asistente de impresora: un clic la detecta, la instala si falta (Windows pide permiso una vez), la configura e imprime una prueba. Después se abre el programa.
-4. **Asistente de primera ejecución** → elegir **"Sede nueva"**:
-   - *Archivo* (opcional): base de otra sede para **copiar solo sus clientes**. Marcar la casilla.
-   - *Primera factura número*: por ejemplo `1`, o el que se quiera.
-   - *Datos del negocio*: nombre (obligatorio), subtítulo, dirección, teléfono, NIT, pie y condiciones.
-   - *Sede y seguridad*: número de sede, nombre, prefijo (`S3`) y **PIN de administrador** (mínimo 4 dígitos; protege anular, configurar y restaurar).
-   - *Impresora*: si ya se revisó en el paso 3, viene llena. Si no, **Revisar e instalar la impresora automáticamente…**; o a mano: modo "Imagen ESC/POS", la impresora (`POS-80C` o `POS-RAW`), papel de 80 mm, copias y **Imprimir prueba**.
-5. Listo: se abre la ventana en la pestaña *Facturar*.
+| Requisito | Cómo comprobarlo | Si no se cumple |
+|---|---|---|
+| Windows 10 u 11 de **64 bits** | Configuración → Sistema → Acerca de → *Tipo de sistema: 64 bits*. O en PowerShell: `[Environment]::Is64BitOperatingSystem` → `True` | No instala (Windows 7/8 o 32 bits). Ver [Próximos pasos](#14-próximos-pasos) |
+| ~150 MB libres en `C:` (más los respaldos, unos MB por mes) | Explorador → Este equipo | Liberar espacio o instalar en otro disco ([6.10](#610-instalación-silenciosa-remota-o-en-otro-disco)) |
+| **Fecha y hora correctas** | Reloj de Windows | Los reportes y el cierre de caja salen con días equivocados. Activar "Establecer la hora automáticamente" |
+| Usuario de Windows que usará la caja | — | Instalar **con ese mismo usuario**: los accesos directos son por usuario. Los datos (`C:\GCC\datos`) sí son compartidos |
+| Permiso de administrador | — | No hace falta para el programa. **Sí** para instalar la impresora (una ventana de Windows pide "Sí" o la clave de administrador) |
+| Internet | — | Opcional. Solo sirve para descargar el instalador y las actualizaciones |
 
-Atajos de teclado:
+**Reglas que no se deben romper**
 
-| Tecla | Acción |
+- **Una PC = una sede = una base.** Dos PCs no pueden compartir la misma `gcc.db` (por red, Syncthing, Dropbox o USB en vivo): se dañaría. Para ver varias sedes juntas está el *Consolidado* ([sección 10](#10-varias-sedes)).
+- **Nunca borrar `C:\GCC\datos`.** Ahí están las facturas, los clientes, la configuración y los respaldos. Si hace falta empezar de cero, **renombrarla** ([6.8](#68-empezar-de-cero-en-una-pc-que-ya-tenía-la-v2)).
+- **Copiar o reemplazar `gcc.db` solo con el programa cerrado.** Mejor usar *Respaldar ahora en…* y *Restaurar respaldo…*, que funcionan con el programa abierto.
+- El PIN de administrador no se puede recuperar. Anotarlo en un lugar seguro.
+
+**Qué se instala y dónde**
+
+| Qué | Dónde | Lo cambia una actualización | Lo borra la desinstalación |
+|---|---|---|---|
+| Programa (`gcc.exe`, `gcc-cli.exe`, librerías) | `C:\GCC\app` | Sí, se reemplaza completo | Sí |
+| Base de datos | `C:\GCC\datos\gcc.db` | Solo migra el esquema si hace falta, con respaldo previo | **No** |
+| Respaldos | `C:\GCC\datos\respaldos\` (`diarios`, `mensuales`, `eventos`, `v1-original`) | No | **No** |
+| Registro de errores | `C:\GCC\datos\logs\gcc.log` | No | **No** |
+| Recibos en modo archivo | `C:\GCC\datos\impresiones\` | No | **No** |
+| Instaladores descargados | `C:\GCC\datos\actualizaciones\` | Se agregan | **No** |
+| Accesos directos y entrada en "Aplicaciones" | Menú Inicio y escritorio del usuario que instaló | Se mantienen | Sí |
+| Cola de la impresora (si la creó el asistente) | Windows → Impresoras | No | **No** (es de Windows; se quita a mano si se quiere) |
+
+**Conseguir el instalador**
+
+- Internet: https://github.com/Bridamo98/invoicing-v2/releases/latest → archivo `gcc-setup-X.Y.Z.exe`.
+- Sin internet en la sede: descargarlo en otra PC y llevarlo en una USB.
+- Compilarlo uno mismo: [sección 12](#12-desarrollo-entorno-y-ciclo-de-trabajo).
+
+**Aviso de Windows SmartScreen.** El instalador no tiene firma digital (cuesta dinero). La primera vez que se abre un instalador **descargado con el navegador**, Windows puede mostrar *"Windows protegió su PC"*: pulsar **Más información → Ejecutar de todas formas**. Algunos antivirus también desconfían de programas hechos con PyInstaller: si lo ponen en cuarentena, restaurarlo y agregar `C:\GCC\app` como excepción. Las actualizaciones automáticas no muestran este aviso.
+
+### 6.2 Qué escenario es
+
+| Situación de la PC | Qué hacer | Pasos |
+|---|---|---|
+| **A.** No tiene nada y es una **sede nueva** | Instalar → asistente → *Sede nueva* | [6.3](#63-instalación-paso-a-paso) + [6.5 A](#65-datos-al-instalar-sin-base-con-la-v1-o-con-un-respaldo) |
+| **B.** Usa la **v1** | Instalar → asistente → *Migrar desde el sistema anterior* | [6.3](#63-instalación-paso-a-paso) + [sección 7](#7-migrar-una-sede-que-usa-la-v1) |
+| **C.** PC **nueva o formateada** que reemplaza a otra que ya tenía la v2 | Respaldo de la vieja → instalar → *Restaurar un respaldo* | [6.3](#63-instalación-paso-a-paso) + [6.5 C](#65-datos-al-instalar-sin-base-con-la-v1-o-con-un-respaldo) |
+| **D.** Ya tiene la v2 y hay una versión nueva | Actualizar | [6.6](#66-actualizar) |
+| **E.** Tiene la v2 pero el programa no abre o se dañó (los datos están bien) | Reinstalar encima, sin desinstalar | [6.7](#67-reinstalar-desinstalar-y-volver-a-instalar) |
+| **F.** Hay que desinstalar y volver a instalar | Desinstalar → instalar. Los datos se conservan | [6.7](#67-reinstalar-desinstalar-y-volver-a-instalar) |
+| **G.** Tiene la v2 y se quiere **empezar de cero** (otra sede, pruebas) | Archivar `datos` → instalar | [6.8](#68-empezar-de-cero-en-una-pc-que-ya-tenía-la-v2) |
+| **H.** La base se dañó o se borró algo por error | Restaurar un respaldo automático | [sección 8](#restaurar-un-respaldo) |
+| **I.** Solo cambió la impresora (nueva, otro puerto, otra marca) | Asistente de impresora | [6.4](#64-impresora-con-y-sin-driver) |
+| **J.** Instalar a distancia, sin clics o en otro disco | Instalación silenciosa | [6.10](#610-instalación-silenciosa-remota-o-en-otro-disco) |
+
+### 6.3 Instalación paso a paso
+
+1. **Conectar la impresora térmica por USB, encenderla y ponerle papel.** No hace falta instalar su driver (ver [6.4](#64-impresora-con-y-sin-driver)). Si todavía no hay impresora, se puede instalar igual.
+2. **Cerrar la v1** si está abierta (escenario B). No hay que desinstalarla.
+3. **Abrir `gcc-setup-X.Y.Z.exe`** con doble clic (si sale SmartScreen, ver [6.1](#61-antes-de-empezar)). No pide permiso de administrador.
+4. **Tareas adicionales**: dejar marcado *Crear acceso directo en el escritorio* → Siguiente → **Instalar**. Tarda unos segundos.
+   - Si el programa ya estaba abierto (escenarios D–F), el instalador lo cierra solo. Generar antes cualquier factura a medio hacer.
+5. **Pantalla final**, con dos casillas:
+   - **Revisar e instalar la impresora térmica**: marcada en instalaciones nuevas, desmarcada en actualizaciones. Abre el asistente de impresora ([sección 5](#revisar-e-instalar-la-impresora-con-un-clic)).
+   - **Abrir GCC Facturacion**.
+
+   Pulsar **Finalizar**: primero corre el asistente de impresora y, al cerrarlo, se abre el programa.
+6. **Asistente de impresora** (si se dejó marcado):
+   1. Muestra qué encontró y un botón con la acción: *Configurar e imprimir prueba*, *Instalar impresora* o *Revisar de nuevo*.
+   2. Si hay que instalar, Windows pregunta *"¿Quiere permitir que esta aplicación haga cambios?"* (`gcc-cli.exe`) → **Sí**.
+   3. Sale un recibo de prueba y pregunta cómo salió. Responder con sinceridad: si salió cortado o raro, ajusta solo.
+   4. Si no hay impresora todavía: **Seguir sin impresora** (los recibos se guardan como imagen) y repetirlo después desde Configuración.
+7. **Asistente de primera ejecución** (solo la primera vez en esa PC, cuando `C:\GCC\datos` no tiene una base configurada). Elegir **cómo empezar**:
+   - *Sede nueva* → [6.5 A](#65-datos-al-instalar-sin-base-con-la-v1-o-con-un-respaldo)
+   - *Migrar desde el sistema anterior* → [sección 7](#7-migrar-una-sede-que-usa-la-v1)
+   - *Restaurar un respaldo de esta versión* → [6.5 C](#65-datos-al-instalar-sin-base-con-la-v1-o-con-un-respaldo)
+
+   Después: *Datos del negocio* (el nombre es obligatorio; sale en cada recibo), *Sede y seguridad* (número, nombre, prefijo y **PIN de al menos 4 dígitos**) e *Impresora* (viene llena si se hizo el paso 6; si no, botón **Revisar e instalar la impresora automáticamente…**).
+8. Se abre la ventana en *Facturar*. Hacer la [verificación de 6.9](#69-verificación-después-de-instalar).
+
+Si se cancela el asistente de primera ejecución, el programa se cierra sin guardar nada: al abrirlo de nuevo vuelve a empezar.
+
+### 6.4 Impresora: con y sin driver
+
+El asistente decide solo según lo que haya en la PC. Lo que pasa en cada caso:
+
+| Situación | Qué hace el asistente | Qué tiene que hacer la persona |
+|---|---|---|
+| **Impresora conectada, con el driver del fabricante ya instalado** (aparece en Windows como `POS-80C`) | La usa: modo imagen ESC/POS e impresión de prueba | Confirmar cómo salió la prueba |
+| **Conectada, sin driver** (Windows no la muestra en Impresoras) | Crea la cola: con el driver del fabricante si ya está en Windows y coincide con el nombre de la impresora; si no, con **"Generic / Text Only"** (incluido en Windows). Basta, porque el recibo se manda en crudo | Pulsar *Instalar impresora* y **Sí** en el aviso de Windows |
+| **Instalada pero apagada o desconectada** | Dice cuál es y pide conectarla | Conectar el USB, encenderla, *Revisar de nuevo* |
+| **Se cambió de puerto USB** y Windows creó `POS-80C (copy 1)` | Usa la que esté conectada (la copia, si es esa) | Nada |
+| **Windows la marcó "sin conexión"** aunque está conectada | Le quita la marca | Nada (puede pedir *Sí* en el aviso de Windows) |
+| **No hay impresora** | Lo explica | *Seguir sin impresora* (modo archivo) y repetir cuando llegue |
+| **Solo hay impresoras de oficina** (Canon, HP, Epson L…) | No las toca: no son de recibos | Conectar la térmica |
+| **Impresora de red** (con IP) | No la busca | Configuración → modo *Red* → IP y puerto `9100` |
+| **Papel de 58 mm** | Si en la prueba se elige *"Salió cortado"*, cambia a 58 mm y reimprime | Confirmar |
+| **Sale lenta o con caracteres raros** | Con *"Salió raro o lento"* prueba el modo texto | Confirmar |
+
+Cuándo instalar el driver del fabricante a mano:
+
+- solo si se va a usar el modo *Driver de Windows*;
+- o si el asistente no ve la impresora. Instalador: `POS Printer Driver Setup V7.17_02.exe` (carpeta `SmartPos Drivers\` de la v1); en silencio con `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`.
+
+Instalación manual sin el asistente (PowerShell como administrador, con la impresora conectada):
+
+```powershell
+Get-PrinterPort | Where-Object Name -like 'USB*'
+```
+```powershell
+Add-PrinterDriver -Name "Generic / Text Only"
+```
+```powershell
+Add-Printer -Name "POS-80 GCC" -DriverName "Generic / Text Only" -PortName "USB001"
+```
+
+Después, en Configuración: modo *Imagen ESC/POS* e impresora `POS-80 GCC` → *Imprimir prueba*. Para ver qué detecta el asistente, sin cambiar nada: `C:\GCC\app\gcc-cli.exe impresora revisar`.
+
+### 6.5 Datos al instalar: sin base, con la v1 o con un respaldo
+
+El asistente de primera ejecución aparece cuando `C:\GCC\datos\gcc.db` no existe o no está configurada.
+
+**A. Sede nueva (sin base)**
+
+- *Archivo* (opcional): base de otra sede (v1 o v2) para **copiar solo sus clientes**. Marcar *Copiar solo los clientes*. No copia facturas.
+- *Primera factura número*: `1` o el número que se quiera continuar.
+- Luego negocio, sede, PIN e impresora.
+- Para que varias sedes tengan la misma configuración: en una sede, Configuración → *Exportar configuración* (`sede.gccconfig`). En la nueva, Configuración → *Importar configuración*. Conserva o no el número y el prefijo de la sede, según se elija.
+
+**B. Con la base de la v1**: ver [sección 7](#7-migrar-una-sede-que-usa-la-v1). El asistente debe mostrar *Tipo de archivo: v1*.
+
+**C. Con un respaldo de la v2** (PC nueva, formateada o reinstalada):
+
+| Dónde buscar el respaldo | Cuál elegir |
 |---|---|
-| F2 | Facturar |
-| F3 | Consultar (escanear código) |
-| F4 | Clientes y facturas |
-| F5 | Reportes |
-| F9 | Generar e imprimir |
-| Ctrl+P | Reimprimir |
+| USB hecha con *Respaldar ahora en…* (`gcc-sedeN-AAAAMMDD-HHMM.db`) | El más reciente |
+| Carpeta de "Copia diaria también en" (Syncthing o USB: `gcc-sedeN.db`) | Ese archivo |
+| La `C:\GCC\datos` de la PC vieja (disco viejo, copia) | `gcc.db` (copiado con el programa cerrado) o `respaldos\diarios\gcc-AAAA-MM-DD.db` |
 
-Para configurar varias PCs iguales: en la primera, Configuración → **Exportar configuración** (`sede.gccconfig`). En las demás, impórtela en el asistente o en Configuración.
+- El asistente debe mostrar *Tipo de archivo: v2*. Si dice `v1`, usar *Migrar*; si dice `desconocida`, el archivo no sirve o está dañado.
+- Vuelven las facturas, los clientes, la configuración, el logo y el PIN. **No** vuelve la impresora de Windows: correr el asistente de impresora.
+- Un respaldo de una versión **anterior** del programa sirve: se actualiza solo al abrir. Uno de una versión **más nueva** se rechaza: primero instalar esa versión.
 
-### Instalación silenciosa (soporte remoto, scripts)
+**Si `C:\GCC\datos` ya tiene una base configurada** (reinstalación, escenarios E–F), no aparece ningún asistente: el programa abre con sus datos de siempre.
+
+### 6.6 Actualizar
+
+Lo que pasa en cualquier forma de actualizar:
+
+1. Antes de instalar se guarda un respaldo `respaldos\eventos\…-antes-de-X.Y.Z.db`.
+2. El instalador reemplaza `C:\GCC\app` y no toca `C:\GCC\datos`.
+3. Al abrir la versión nueva, si cambió el esquema de la base, se migra sola (con otro respaldo previo).
+4. No hay que repetir el asistente, ni la impresora, ni el PIN.
+
+| Forma | Cuándo | Cómo |
+|---|---|---|
+| **Automática** | Sede con internet (lo normal) | Al abrir, el programa consulta GitHub Releases. Si hay versión nueva, la barra inferior dice *"Hay una actualización disponible"*. Configuración (PIN) → **Buscar actualización** → *Sí*: descarga, verifica la firma SHA-256, respalda, se cierra, instala y **vuelve a abrir solo** |
+| **Con el instalador a mano** | Sin internet, o para forzar una versión | Llevar `gcc-setup-X.Y.Z.exe` en USB → Configuración → **Instalar actualización desde archivo…**. O simplemente cerrar el programa y ejecutar el instalador con doble clic |
+| **Sin ventana / a distancia** | Soporte remoto (RustDesk) | `C:\GCC\app\gcc-cli.exe actualizar` (busca, descarga e instala). O `gcc-setup-X.Y.Z.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART` |
+| **Por carpeta compartida** | Probar una versión en una sede antes de publicarla | URL `file:///C:/Sync/gcc-actualizaciones/latest.json` en Configuración ([sección 9](#9-actualizaciones)) |
+
+Después de actualizar:
+
+- Configuración muestra la versión nueva abajo a la derecha (o `gcc-cli version`).
+- Revisar que el *Estado actual* de Reportes muestre lo mismo que antes.
+
+**Volver a la versión anterior.** Si una versión nueva falla:
+
+1. Descargar el instalador anterior de [Releases](https://github.com/Bridamo98/invoicing-v2/releases) y ejecutarlo: se instala encima y los datos se conservan.
+2. Si esa versión cambió el esquema de la base, la versión vieja dirá *"La base de datos es de una versión más nueva"*. En ese caso, restaurar el respaldo `…-antes-de-X.Y.Z.db` ([sección 8](#restaurar-un-respaldo)). **Se pierde lo que se facturó después de actualizar**: anotarlo antes.
+
+### 6.7 Reinstalar, desinstalar y volver a instalar
+
+**Reinstalar encima (el programa no abre o faltan archivos).** Ejecutar el mismo instalador o uno más nuevo, sin desinstalar nada. Reemplaza `C:\GCC\app` completo y abre con los mismos datos.
+
+**Desinstalar:**
+
+1. Cerrar el programa.
+2. Configuración de Windows → Aplicaciones → **GCC Facturacion** → Desinstalar. O ejecutar `C:\GCC\app\unins000.exe`.
+3. Se borran `C:\GCC\app` y los accesos directos. **Se conservan `C:\GCC\datos`** (base, respaldos, logs) y la cola de la impresora en Windows.
+
+**Volver a instalar después de desinstalar:** instalar normal ([6.3](#63-instalación-paso-a-paso)). Como `C:\GCC\datos` sigue ahí, abre directo con todos los datos, sin asistente. En la pantalla final, la casilla de impresora aparece **marcada** (para el instalador es una instalación nueva): se puede desmarcar si la impresora ya funcionaba.
+
+**Quitar todo de la PC** (por ejemplo, al dar de baja un equipo):
+
+1. Hacer un respaldo en USB (Configuración → *Respaldar ahora en…*).
+2. Desinstalar.
+3. Mover `C:\GCC\datos` a la USB o a otro lugar seguro. Borrarla solo cuando el respaldo esté verificado (`gcc-cli verificar ARCHIVO` en otra PC).
+4. Opcional: Configuración de Windows → Impresoras → quitar `POS-80 GCC`.
+
+### 6.8 Empezar de cero en una PC que ya tenía la v2
+
+Por ejemplo, para pruebas o si la PC pasa a otra sede.
+
+1. Cerrar el programa.
+2. Renombrar `C:\GCC\datos` a `C:\GCC\datos-anterior-AAAAMMDD`. **No borrarla.**
+3. Abrir el programa (o reinstalar): crea una `datos` vacía y muestra el asistente de primera ejecución.
+
+Para volver atrás: cerrar el programa, borrar la `datos` nueva y devolverle el nombre a la anterior.
+
+### 6.9 Verificación después de instalar
+
+- [ ] El programa abre en *Facturar* y el título muestra la versión, el negocio y la sede.
+- [ ] Configuración (PIN) → la versión es la esperada y la carpeta de datos es `C:\GCC\datos`.
+- [ ] **Imprimir prueba** sale completa y legible, con el código de barras.
+- [ ] Una factura de prueba → se imprime RECIBO y COPIA → en *Consultar* se encuentra escaneando el código de barras → se anula con el PIN.
+- [ ] Reportes → *Hoy* cuenta la factura en "Facturas anuladas"; si tenía abono, aparece también como devolución.
+- [ ] Migración o restauración: comparar *Estado actual* con el sistema anterior.
+- [ ] Hay un respaldo del día en `C:\GCC\datos\respaldos\diarios`.
+- [ ] Opcional: Configuración → *Copia diaria también en* una USB o carpeta de Syncthing.
+
+Resumen sin ventana:
+
+```powershell
+C:\GCC\app\gcc-cli.exe info
+```
+```powershell
+C:\GCC\app\gcc-cli.exe impresora revisar
+```
+
+### 6.10 Instalación silenciosa, remota o en otro disco
 
 ```powershell
 gcc-setup-0.3.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ```
 
 Opciones:
-- `/DIR="D:\GCC\app"`: cambia la carpeta (los datos quedan en `D:\GCC\datos`).
+- `/DIR="D:\GCC\app"`: instala en otro disco. Los datos quedan en `D:\GCC\datos` (siempre la carpeta hermana de `app`). Las actualizaciones siguientes recuerdan esa carpeta.
 - `/NOLAUNCH`: no abre el programa al terminar.
+- `/LOG="C:\GCC\instalacion.log"`: deja un registro de la instalación.
+- En modo silencioso **no** corre el asistente de impresora. Hacerlo después con `gcc-cli impresora configurar --instalar --elevar`.
 
-Configurar la sede sin ventana:
+Configurar la sede sin ventana (en vez del asistente):
 
 ```powershell
 C:\GCC\app\gcc-cli.exe nueva-sede --negocio "GAMUZAS, CUERO & COLOR" --sede 3 --nombre-sede "Sede 3" --prefijo S3 --consecutivo 1 --pin 1234 --telefono 3203198958 --impresora POS-80C --modo-impresora image
 ```
+
+Migrar desde la v1 o restaurar sin ventana: `gcc-cli importar-v1 …` ([sección 7](#7-migrar-una-sede-que-usa-la-v1)) y `gcc-cli restaurar ARCHIVO` (con el programa cerrado).
+
+**Mover una instalación a otro disco:**
+
+1. Respaldar.
+2. Desinstalar.
+3. Mover `C:\GCC\datos` a `D:\GCC\datos`.
+4. Instalar con `/DIR="D:\GCC\app"`.
+
+Para desarrollo o pruebas, la variable de entorno `GCC_DATOS` cambia la carpeta de datos.
+
+### 6.11 Problemas durante la instalación
+
+| Síntoma | Causa y solución |
+|---|---|
+| "Windows protegió su PC" | Instalador sin firma: *Más información → Ejecutar de todas formas* |
+| El antivirus borra `gcc.exe` | Falso positivo de PyInstaller: restaurar de la cuarentena y excluir `C:\GCC\app`, luego reinstalar encima |
+| El instalador dice que requiere Windows de 64 bits o Windows 10 | La PC tiene Windows de 32 bits o anterior a Windows 10: no es compatible |
+| El instalador dice que un archivo está en uso | El programa sigue abierto: cerrarlo (o en el Administrador de tareas, `gcc.exe`) y *Reintentar* |
+| Al abrir: "El programa ya está abierto en este computador" | Hay otra ventana abierta, quizás minimizada, o quedó colgada: cerrar `gcc.exe` en el Administrador de tareas |
+| El asistente dice que el archivo "no sirve para esta opción" | Se eligió una base v1 en *Restaurar*, o un respaldo v2 en *Migrar*. El tipo detectado indica cuál usar |
+| "El respaldo es de una versión más nueva" | Instalar primero esa versión (o una más nueva) y restaurar después |
+| El aviso de administrador no aparece o se rechazó | El usuario no es administrador: pedir la clave a quien lo sea. Si se canceló, *Instalar impresora* lo vuelve a pedir |
+| "No hay impresora de recibos" con la impresora conectada | Probar otro cable o puerto USB, apagarla y encenderla, esperar 10 s y *Revisar de nuevo*. Si sigue: instalar el driver del fabricante ([6.4](#64-impresora-con-y-sin-driver)) |
+| La prueba no sale pero la cola existe | Revisar papel y tapa; en Windows → Impresoras, que no haya trabajos atascados; asistente → *Revisar de nuevo* |
+| Después de reinstalar aparece el asistente de primera ejecución | Se instaló en otra carpeta (`/DIR`) o se borró/renombró `datos`: reinstalar en la carpeta original, o *Restaurar un respaldo* |
+
+Registro del programa: `C:\GCC\datos\logs\gcc.log`. Registro del instalador: el que indique `/LOG`, o `%TEMP%\Setup Log *.txt`.
 
 ---
 
@@ -628,7 +839,7 @@ La base de la v1 está en la carpeta del programa viejo: **`...\static_dependenc
 
 1. **Cerrar la v1** en esa PC. No hace falta desinstalarla: queda como plan B.
 2. **Copiar** `migration_test.db` a una USB o al escritorio (por seguridad, trabajar con una copia).
-3. **Instalar la v2** (sección 6, pasos 1–3).
+3. **Instalar la v2** ([6.3](#63-instalación-paso-a-paso), pasos 1–6).
 4. En el asistente elegir **"Migrar desde el sistema anterior"** y escoger el archivo. Debe mostrar *Tipo de archivo: v1*.
 5. Completar los datos del negocio, la sede y el PIN, y la impresora. Así se reemplazan los textos fijos de la v1, como `GAMUZAS, CUERO & COLOR 2` y el teléfono `3203198958`.
 6. Al terminar aparece un **resumen**: clientes, facturas por estado, artículos, total facturado, total pagado, saldo por cobrar y siguiente número. **Compararlo con la v1** (pestaña de reportes, estado actual).
@@ -693,7 +904,7 @@ Sin ventana: `gcc-cli restaurar D:\gcc-2026-12-14.db` (con el programa cerrado).
 ### Cambiar de PC o reinstalar Windows
 
 1. En la PC vieja: Configuración → *Respaldar ahora en…* una USB. O copiar `C:\GCC\datos\gcc.db` con el programa cerrado.
-2. En la PC nueva: instalar (sección 6) y en el asistente elegir **"Restaurar un respaldo"** con ese archivo. Vuelve todo: facturas, clientes, configuración, logo y PIN.
+2. En la PC nueva: instalar ([6.3](#63-instalación-paso-a-paso)) y en el asistente elegir **"Restaurar un respaldo"** con ese archivo. Vuelve todo: facturas, clientes, configuración, logo y PIN.
 3. Volver a elegir la impresora si cambió su nombre.
 
 ---
