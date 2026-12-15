@@ -206,6 +206,7 @@ class PrinterPage(QWizardPage):
         self.copies.setValue(2)
         auto = QPushButton("Revisar e instalar la impresora automáticamente…")
         auto.setStyleSheet("font-weight: bold; padding: 6px;")
+        auto.setProperty("rol", "primario")
         auto.clicked.connect(self.auto_setup)
         form.addRow(auto)
         test = QPushButton("Imprimir prueba")

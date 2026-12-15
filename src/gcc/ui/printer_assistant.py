@@ -70,6 +70,7 @@ class PrinterAssistant(QDialog):
         self.retry_btn.clicked.connect(self.refresh)
         self.primary_btn = QPushButton()
         self.primary_btn.setDefault(True)
+        self.primary_btn.setProperty("rol", "primario")
         self.primary_btn.clicked.connect(self.primary)
         close = QPushButton("Cerrar")
         close.clicked.connect(self.close_dialog)

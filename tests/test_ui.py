@@ -110,4 +110,5 @@ def test_app_starts_and_exits(tmp_path, qapp):
 
     assert main(["--datos", str(tmp_path / "d"), "--salir-tras", "0.5"]) == 0
     assert (tmp_path / "d" / "logs" / "gcc.log").exists()
+    assert "Diseño: fresco" in (tmp_path / "d" / "logs" / "gcc.log").read_text(encoding="utf-8")
     assert list((tmp_path / "d" / "respaldos" / "diarios").glob("*.db"))

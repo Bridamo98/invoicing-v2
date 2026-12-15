@@ -8,7 +8,7 @@ Programa de escritorio para **Gamuzas, Cuero & Color**: factura prendas, registr
 
 Reemplaza a la v1 (repo [`Bridamo98/invoicing`](https://github.com/Bridamo98/invoicing)), que se mantiene solo para arreglos urgentes mientras las sedes migran.
 
-> **Estado: MVP funcional (0.3.0).** Asistente que revisa e instala la impresora térmica con un clic. Todas las funciones de la v1 (verificado pantalla por pantalla contra la v1 real, ver [1.1](#11-equivalencia-con-la-v1-pantalla-por-pantalla)) más las mejoras propuestas. La interfaz funciona pero no tiene diseño visual todavía. Ver [Próximos pasos](#14-próximos-pasos).
+> **Estado: MVP funcional (0.4.0).** Diseño visual «Fresco» en toda la interfaz, con los botones de Windows en español. Asistente que revisa e instala la impresora térmica con un clic. Todas las funciones de la v1 (verificado pantalla por pantalla contra la v1 real, ver [1.1](#11-equivalencia-con-la-v1-pantalla-por-pantalla)) más las mejoras propuestas. Ver [Próximos pasos](#14-próximos-pasos).
 
 ---
 
@@ -425,7 +425,7 @@ src/gcc/
 │               e imprimir. templates/ tiene recibo.html y cierre.html; fonts/ trae DejaVu Sans
 │               incluida.
 ├─ platform/    windows.py (cola de impresión RAW) y linux.py (desarrollo).
-├─ ui/          Ventana principal (5 pestañas), asistente de primera ejecución y utilidades.
+├─ ui/          Ventana principal (5 pantallas), asistente de primera ejecución, diseños (designs.py) e iconos.
 ├─ context.py   Arranque compartido: abre la base, migra, aplica la configuración remota y respalda.
 ├─ app.py       Entrada de gcc.exe.
 ├─ cli.py       Entrada de gcc-cli.exe.
@@ -983,7 +983,7 @@ Ejemplo de `.gccconfig` para cambiar el teléfono en el recibo de la sede 2:
 
 ## 11. Cómo se probó
 
-### Pruebas automáticas (87, en Linux y en Windows)
+### Pruebas automáticas (103, en Linux y en Windows)
 
 | Archivo | Qué cubre |
 |---|---|
@@ -995,9 +995,15 @@ Ejemplo de `.gccconfig` para cambiar el teléfono en el recibo de la sede 2:
 | `test_updater_arch_cli.py` | Actualizador contra un servidor HTTP local: versión nueva, descarga, **SHA-256 incorrecto rechazado**, sin conexión en silencio, manifiesto. Regla de capas. CLI `autoprueba`, `importar-v1` e `info` |
 | `test_v1_parity.py` | **El mismo recorrido que se ejecutó sobre la v1 real**, con sus mismos números. Cubre: cantidad × valor unitario; abono y abono excesivo; entrega parcial (cobra 15.000 y deja saldo 20.000, igual que la v1); cambio; entrega total; reimpresión `COPIA`; cliente existente y teléfono con otro nombre; abono mayor que el total; anulación; editar cliente; filtros de facturas con totales; los 8 periodos de reporte y el estado actual; descripción obligatoria; recibo con estado y fecha de entrega |
 | `test_printer_assistant.py` | Decisiones del asistente de impresora con escaneos simulados (incluido el de la PC de desarrollo): lista, instalar con driver del fabricante o genérico, desconectada, copia de Windows, impresoras de oficina ignoradas, nombres que no chocan. Instalación con UAC, CLI `impresora` y la ventana de un clic (instalar → configurar → prueba; imagen → texto; modo archivo) |
+| `test_designs.py` | Selector de diseños e iconos de línea: cada diseño se aplica y se deshace, el título sigue a la pantalla, la navegación lateral y la barra siguen a las pestañas, abrir una factura sigue llevando a Consultar, y el programa instalado no tiene el menú |
 | `test_ui.py` | Asistente (sede nueva y migración), flujo completo en la ventana (facturar → buscar → entregar parcial → entregar todo → reporte → clientes), errores mostrados en vez de cerrar la app, PIN, arranque y cierre de `gcc.exe` |
 
 ### Pruebas manuales hechas el 14/12/2026 en la PC de desarrollo (Windows 10 Home)
+
+> **0.4.0 (15/12/2026)**: diseño «Fresco» en el programa instalado. Capturas reales de todas las pantallas en 1366×768
+> (`scripts/capturas_ui.py`), compilación completa (104 pruebas, autoprueba del exe, instalador) y el `gcc.exe`
+> compilado abierto con datos: diseño Fresco, botones de Qt en español (la traducción viaja dentro del exe) y flechas
+> dibujadas aunque la carpeta temporal tenga espacios (lo cubre una prueba).
 
 1. **Compilación**: carpeta de 103 MB (181 archivos) e instalador de **28,6 MB**.
 2. **Autoprueba del `.exe` compilado** (`gcc-cli autoprueba`):
@@ -1098,15 +1104,55 @@ cd ~/projects/gcc && uv sync
 ### Ciclo diario
 
 ```bash
-scripts/check.sh            # ruff + 87 pruebas en Linux (Qt sin pantalla), ~5 s
+scripts/check.sh            # ruff + 103 pruebas en Linux (Qt sin pantalla), ~15 s
 uv run gcc-cli autoprueba   # flujo completo; deja recibo.png / .pdf / .escpos para revisar
 scripts/win.sh test         # copia a C:\dev\gcc-win y corre las pruebas con Python de Windows
 scripts/win.sh run          # abre la app en Windows
 scripts/win.sh cli info     # cualquier comando de gcc-cli en Windows
+scripts/win.sh py ...       # cualquier script de Python con el entorno de Windows
 scripts/win.sh build        # exe + autoprueba del exe + instalador + latest.json
 ```
 
 `win.sh` copia el proyecto a `C:\dev\gcc-win` con rsync. Nunca se compila desde `\\wsl.localhost`: es lento y PyInstaller falla.
+
+### Diseños de interfaz (solo desarrollo)
+
+Para comparar mejoras de aspecto sobre la app real (con datos reales y la misma lógica), `src/gcc/ui/designs.py` define
+nueve diseños:
+
+| Clave | Qué cambia |
+|---|---|
+| `clasico` | Nada: controles nativos de Windows (el aspecto hasta la 0.3.0) |
+| `fusion` | Estilo Fusion de Qt, paleta color cuero, totales grandes y botón principal resaltado |
+| `tarjetas` | Hoja de estilos propia: bloques como tarjetas, campos y botones más aireados, pestañas subrayadas |
+| `lateral` | Tarjetas + barra lateral de pantallas + franja con negocio/sede/fecha + cobro en columna a la derecha |
+| `oscuro` | Lo mismo que `lateral`, en modo oscuro |
+| `mostrador` | Letra de 12 pt, controles grandes, contraste alto, botones de pantalla arriba, cobro a la derecha |
+| `minimal` | Blanco y sin cajas, campos rellenos, botón principal negro, barra lateral clara con iconos de línea y título de pantalla |
+| `fresco` | **El del programa instalado desde la 0.4.0.** Fondo verde agua, tarjetas redondeadas, botones píldora, acento verde azulado, barra superior con iconos |
+| `profesional` | Barra lateral grafito, tarjetas con borde fino, esquinas pequeñas, acento azul, título de pantalla y sede |
+
+- Desde el código (`uv run gcc`, `scripts/win.sh run`) aparece el menú **Diseño (dev)**, que cambia en vivo.
+- `uv run gcc --diseno lateral` (o `GCC_DISENO=lateral`) abre directamente con uno.
+- En el `.exe` instalado no hay menú, siempre se usa `fresco` y `--diseno` se ignora, salvo que se active a propósito
+  con `GCC_DEV=1`. Para cambiar el diseño del programa: `DEFAULT` en `ui/designs.py`.
+- Capturas reales de todas las pantallas en todos los diseños, con datos ficticios:
+  `scripts/win.sh py scripts/capturas_ui.py C:\dev\gcc-win\out\capturas` (1366×705 por defecto: una pantalla de
+  1366×768 con la ventana maximizada).
+
+Lo que se aprendió al hacerlo:
+
+- Cada pantalla va dentro de un área con desplazamiento: así la ventana cabe en 1366×768 aunque la letra sea grande (antes
+  pedía 709 px de alto).
+- Con hoja de estilos (QSS), Qt deja de dibujar flechas y casillas: `designs.icons()` las dibuja en PNG con los colores del
+  diseño.
+- Con QSS activo, `QApplication.setFont` no llega a todos los widgets: el tamaño de letra se fija en el QSS.
+- Facturar y Consultar pueden pasar de apilado a dos columnas sin rehacerse (`set_columns`), con `QBoxLayout.setDirection`.
+- Los iconos de línea (`ui/icons.py`) se dibujan con QPainter: sin archivos ni licencias, nítidos y del color del diseño.
+- Con barra lateral, Reportes no cabía a lo ancho: el rango manual baja a la segunda fila (`set_compact`), y si algo no
+  cabe aparece una barra horizontal en vez de cortarse.
+- QSS no tiene sombras ni transiciones. `QGraphicsDropShadowEffect` existe, pero redibuja todo el bloque y en PCs débiles
+  se nota; no se usa.
 
 ### Reglas del código
 
@@ -1183,12 +1229,11 @@ En orden sugerido:
 5. **Piloto en una sede** con la v1 todavía instalada; revisar el cierre de caja 1–2 semanas. Después, sede por sede.
 6. **Publicar cada versión con una etiqueta** (`git tag vX.Y.Z && git push --tags`): las sedes con internet la reciben solas desde GitHub Releases (ver [sección 9](#9-actualizaciones)).
 7. **Recuperar el PIN olvidado**: hoy no hay un comando para eso. Agregar `gcc-cli cambiar-pin` (requiere acceso a la PC).
-8. **Diseño visual** (lo que quedó fuera del MVP):
-   - tema con el color de la marca y botones de servicio con precio sugerido,
+8. **Interfaz** (el diseño «Fresco» ya está en la 0.4.0; falta):
+   - botones de servicio con precio sugerido,
    - autocompletar clientes,
    - panel del día (dinero de hoy, prendas pendientes, sin reclamar),
-   - asistente con vista previa del recibo,
-   - que todo quepa en 1366×768.
+   - asistente con vista previa del recibo.
 9. **Funciones pendientes**:
    - editar artículos de una factura ya creada,
    - exportador inverso v2 → v1 (plan B del piloto),

@@ -4,6 +4,7 @@
 #   scripts/win.sh run       abre la app en Windows
 #   scripts/win.sh build     exe + instalador (build\instalador\gcc-setup-X.exe)
 #   scripts/win.sh cli ...   gcc-cli con el Python de Windows
+#   scripts/win.sh py ...    python con el entorno de Windows (p. ej. scripts/capturas_ui.py)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 DEST=/mnt/c/dev/gcc-win
@@ -20,6 +21,7 @@ case "$cmd" in
     test)  ps "& \$uv sync --frozen; & \$uv run pytest $*" ;;
     run)   ps "& \$uv sync --frozen; & \$uv run gcc $*" ;;
     cli)   ps "& \$uv sync --frozen; & \$uv run gcc-cli $*" ;;
+    py)    ps "& \$uv sync --frozen; & \$uv run python $*" ;;
     build) powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'C:\dev\gcc-win\packaging\windows\build.ps1' "$@" ;;
-    *) echo "uso: $0 test|run|build|cli" >&2; exit 2 ;;
+    *) echo "uso: $0 test|run|build|cli|py" >&2; exit 2 ;;
 esac

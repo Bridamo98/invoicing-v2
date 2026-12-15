@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 import traceback
 from pathlib import Path
@@ -19,6 +20,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--datos", help="Carpeta de datos")
     parser.add_argument("--salir-tras", type=float, default=0, help="Cerrar solo tras N segundos (pruebas)")
     parser.add_argument("--impresora", action="store_true", help="Solo el asistente de impresora (lo usa el instalador)")
+    parser.add_argument("--diseno", default=os.environ.get("GCC_DISENO", ""),
+                        help="Solo en desarrollo: diseño de interfaz (clasico, fusion, tarjetas, lateral, oscuro, mostrador)")
     args, qt_args = parser.parse_known_args(argv if argv is not None else sys.argv[1:])
 
     from PySide6.QtCore import QLockFile, QTimer
@@ -30,6 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication.instance() or QApplication([sys.argv[0], *qt_args])
     app.setApplicationName("GC&C")
     app.setApplicationVersion(__version__)
+    spanish_qt(app)
     root = Path(args.datos) if args.datos else default_data_dir()
     paths = DataPaths(root).ensure()
     setup_logging(paths.logs)
@@ -66,8 +70,17 @@ def main(argv: list[str] | None = None) -> int:
     except Exception:
         log.exception("Falló el respaldo automático")
 
+    from gcc.ui import designs
     from gcc.ui.main_window import MainWindow
     from gcc.ui.wizard import SetupWizard
+
+    design = designs.get(designs.DEFAULT)
+    if args.diseno and designs.dev_mode():
+        design = designs.get(args.diseno)
+    elif args.diseno:
+        log.warning("--diseno solo funciona en modo desarrollo (GCC_DEV=1); se usa el diseño %s", design.key)
+    designs.apply(app, design)
+    log.info("Diseño: %s", design.key)
 
     try:
         if args.impresora:
@@ -81,6 +94,7 @@ def main(argv: list[str] | None = None) -> int:
                 log.info("Asistente cancelado")
                 return 0
         win = MainWindow(ctx)
+        win.set_design(design)
         win.show()
         win.invoice.phone.setFocus()
         win.check_updates_async()
@@ -89,6 +103,19 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         ctx.close()
         lock.unlock()
+
+
+def spanish_qt(app) -> bool:
+    """Botones estándar de Qt en español (Sí/No, Cancelar, «< Atrás», «Siguiente >»…). Vienen con PySide6."""
+    from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
+
+    tr = QTranslator(app)
+    folder = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
+    if tr.load(QLocale(QLocale.Language.Spanish, QLocale.Country.Colombia), "qtbase", "_", folder):
+        app.installTranslator(tr)
+        return True
+    log.warning("No se encontró la traducción de Qt al español en %s", folder)
+    return False
 
 
 if __name__ == "__main__":

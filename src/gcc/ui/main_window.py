@@ -10,28 +10,36 @@ import threading
 from datetime import date
 from pathlib import Path
 
-from PySide6.QtCore import QDate, QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import QDate, QObject, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QActionGroup, QFontMetrics, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QBoxLayout,
     QComboBox,
     QDateEdit,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QInputDialog,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QSplitter,
+    QStyle,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
+    QToolBar,
     QVBoxLayout,
     QWidget,
 )
@@ -47,6 +55,7 @@ from gcc.platform import current as platform
 from gcc.services import reports, updater
 from gcc.services.billing import Bill, Billing
 from gcc.services.security import hash_pin
+from gcc.ui import designs, icons
 from gcc.ui.common import (
     MoneyEdit,
     ask_pin,
@@ -98,13 +107,15 @@ class InvoiceTab(QWidget):
         find = QPushButton("Buscar")
         self.name = QLineEdit()
         self.client_state = QLabel("")
+        self.client_state.setObjectName("estadoCliente")
         cf.addWidget(QLabel("Teléfono:"), 0, 0)
         cf.addWidget(self.phone, 0, 1)
         cf.addWidget(find, 0, 2)
         cf.addWidget(QLabel("Nombre:"), 1, 0)
         cf.addWidget(self.name, 1, 1, 1, 2)
         cf.addWidget(self.client_state, 2, 1, 1, 2)
-        lay.addWidget(client)
+        left = QVBoxLayout()
+        left.addWidget(client)
 
         items = QGroupBox("Artículos")
         il = QVBoxLayout(items)
@@ -128,21 +139,34 @@ class InvoiceTab(QWidget):
         il.addWidget(self.table)
         remove = QPushButton("Quitar artículo seleccionado")
         il.addWidget(remove, alignment=Qt.AlignmentFlag.AlignLeft)
-        lay.addWidget(items, 1)
+        left.addWidget(items, 1)
 
-        totals = QHBoxLayout()
+        self.summary = QWidget()
+        self.summary.setObjectName("panelCobro")
+        self.summary.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        totals = QBoxLayout(QBoxLayout.Direction.LeftToRight, self.summary)
+        totals.setContentsMargins(0, 0, 0, 0)
+        self.summary_lay = totals
         self.qty_total = QLabel("0")
         self.total = QLabel("$0")
         self.deposit = MoneyEdit()
         self.balance = QLabel("$0")
         self.create_btn = QPushButton("Generar e imprimir (F9)")
+        self.create_btn.setProperty("rol", "primario")
+        self.total.setObjectName("granTotal")
+        self.balance.setObjectName("granSaldo")
         for w, label in ((self.qty_total, "Total prendas:"), (self.total, "Total:"), (self.deposit, "Abono:"),
                          (self.balance, "Saldo:")):
-            totals.addWidget(QLabel(label))
-            totals.addWidget(w)
+            pair = QHBoxLayout()
+            pair.addWidget(QLabel(label))
+            pair.addWidget(w, 1 if w is self.deposit else 0)
+            totals.addLayout(pair)
         totals.addStretch()
         totals.addWidget(self.create_btn)
-        lay.addLayout(totals)
+        self.body = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        self.body.addLayout(left, 1)
+        self.body.addWidget(self.summary)
+        lay.addLayout(self.body, 1)
 
         self.items: list[ItemInput] = []
         self.units: list[int] = []
@@ -157,6 +181,17 @@ class InvoiceTab(QWidget):
         self.deposit.textChanged.connect(self.update_totals)
         self.create_btn.clicked.connect(self.create)
         self.reload_services()
+
+    def set_columns(self, on: bool, width: int = 300):
+        """Diseño en dos columnas: el cobro (totales, abono, saldo, botón) en un panel a la derecha."""
+        self.body.setDirection(QBoxLayout.Direction.LeftToRight if on else QBoxLayout.Direction.TopToBottom)
+        self.summary_lay.setDirection(QBoxLayout.Direction.TopToBottom if on else QBoxLayout.Direction.LeftToRight)
+        self.summary.setFixedWidth(width) if on else self.summary.setMaximumWidth(16777215)
+        self.summary.setMinimumWidth(width if on else 0)
+        self.summary_lay.setContentsMargins(*((16, 16, 16, 16) if on else (0, 0, 0, 0)))
+        self.summary.setProperty("columnas", on)
+        self.summary.style().unpolish(self.summary)
+        self.summary.style().polish(self.summary)
 
     def reload_services(self):
         self.service.clear()
@@ -265,14 +300,16 @@ class ConsultTab(QWidget):
         lay.addWidget(self.open_list)
 
         self.header = QLabel("Busque una factura")
+        self.header.setObjectName("encabezadoFactura")
         self.header.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lay.addWidget(self.header)
-        lay.addWidget(QLabel("Marque las prendas que se lleva el cliente:"))
+        left = QVBoxLayout()
+        left.addWidget(QLabel("Marque las prendas que se lleva el cliente:"))
         self.items = make_table(["Entregar", "Cant", "Servicio", "Descripción", "Valor", "Estado", "Entregado"])
-        lay.addWidget(self.items, 2)
+        left.addWidget(self.items, 2)
         self.payments = make_table(["Fecha", "Tipo", "Valor"])
         self.payments.setMaximumHeight(110)
-        lay.addWidget(self.payments)
+        left.addWidget(self.payments)
 
         # Calculadora de entrega parcial (v1: 'Cancelación parcial') y de cambio (v1: 'Dinero recibido/Cambio').
         calc = QHBoxLayout()
@@ -296,7 +333,11 @@ class ConsultTab(QWidget):
         chf.addRow("Dinero recibido:", self.received)
         chf.addRow("Cambio:", self.change)
         calc.addWidget(change, 1)
-        lay.addLayout(calc)
+        self.side = QWidget()
+        side = QVBoxLayout(self.side)
+        side.setContentsMargins(0, 0, 0, 0)
+        side.addLayout(calc)
+        self.calc = calc
 
         actions = QGridLayout()
         self.pay_amount = MoneyEdit()
@@ -308,16 +349,25 @@ class ConsultTab(QWidget):
         preview = QPushButton("Vista previa")
         pdf = QPushButton("Guardar PDF")
         void = QPushButton("Anular…")
-        actions.addWidget(QLabel("Abono:"), 0, 0)
-        actions.addWidget(self.pay_amount, 0, 1)
-        actions.addWidget(pay, 0, 2)
-        actions.addWidget(QLabel("Pago al entregar:"), 1, 0)
-        actions.addWidget(self.deliver_amount, 1, 1)
-        actions.addWidget(deliver_sel, 1, 2)
-        actions.addWidget(deliver_all, 1, 3)
-        for i, b in enumerate((reprint, preview, pdf, void)):
-            actions.addWidget(b, 2, i)
-        lay.addLayout(actions)
+        deliver_all.setProperty("rol", "primario")
+        void.setProperty("rol", "peligro")
+        # (widget, fila, columna, ancho) en el diseño apilado de siempre y en el de dos columnas
+        pay_lbl, deliver_lbl = QLabel("Abono:"), QLabel("Pago al entregar:")
+        self.actions_grid = actions
+        self.actions_places = [
+            (pay_lbl, (0, 0, 1), (0, 0, 1)), (self.pay_amount, (0, 1, 1), (0, 1, 2)), (pay, (0, 2, 1), (0, 3, 1)),
+            (deliver_lbl, (1, 0, 1), (1, 0, 1)), (self.deliver_amount, (1, 1, 1), (1, 1, 2)),
+            (deliver_sel, (1, 2, 1), (1, 3, 1)), (deliver_all, (1, 3, 1), (2, 0, 4)),
+            (reprint, (2, 0, 1), (3, 0, 1)), (preview, (2, 1, 1), (3, 1, 1)), (pdf, (2, 2, 1), (3, 2, 1)),
+            (void, (2, 3, 1), (3, 3, 1)),
+        ]
+        self._place_actions(False)
+        side.addStretch()
+        side.addLayout(actions)
+        self.body = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        self.body.addLayout(left, 1)
+        self.body.addWidget(self.side)
+        lay.addLayout(self.body, 1)
 
         self.search.returnPressed.connect(self.do_search)
         find.clicked.connect(self.do_search)
@@ -337,6 +387,21 @@ class ConsultTab(QWidget):
         self.pay_btn, self.deliver_sel_btn, self.deliver_all_btn, self.void_btn = pay, deliver_sel, deliver_all, void
         self.actions_widgets = [pay, deliver_sel, deliver_all, reprint, preview, pdf, void]
         self.set_enabled(False)
+
+    def set_columns(self, on: bool, width: int = 500):
+        """Diseño en dos columnas: prendas y pagos a la izquierda; cálculo y acciones a la derecha."""
+        self.body.setDirection(QBoxLayout.Direction.LeftToRight if on else QBoxLayout.Direction.TopToBottom)
+        self.calc.setDirection(QBoxLayout.Direction.TopToBottom if on else QBoxLayout.Direction.LeftToRight)
+        self.side.setFixedWidth(width) if on else self.side.setMaximumWidth(16777215)
+        self.side.setMinimumWidth(width if on else 0)
+        self._place_actions(on)
+
+    def _place_actions(self, columns: bool):
+        for w, *_ in self.actions_places:
+            self.actions_grid.removeWidget(w)
+        for w, stacked, cols in self.actions_places:
+            row, col, span = cols if columns else stacked
+            self.actions_grid.addWidget(w, row, col, 1, span)
 
     def set_enabled(self, on: bool):
         for w in self.actions_widgets:
@@ -647,8 +712,10 @@ class ReportsTab(QWidget):
         top.addWidget(manual)
         top.addStretch()
         lay.addLayout(top)
+        self.top, self.manual = top, manual
 
         tools = QHBoxLayout()
+        self.tools = tools
         prn = QPushButton("Imprimir cierre")
         unc = QPushButton("Sin reclamar…")
         cons = QPushButton("Consolidado de sedes…")
@@ -717,6 +784,14 @@ class ReportsTab(QWidget):
         if kind == "custom":
             return dates.custom_range(self.first.date().toPython(), self.last.date().toPython())
         return dates.date_range(kind, self.win.ctx.clock().date())
+
+    def set_compact(self, on: bool):
+        """Con poco ancho (barra lateral o letra grande) el rango manual baja a la fila de herramientas."""
+        target = self.tools if on else self.top
+        if self.manual.parentWidget() is not None and target.indexOf(self.manual) >= 0:
+            return
+        (self.top if on else self.tools).removeWidget(self.manual)
+        target.insertWidget(0 if on else len(self.QUICK), self.manual)
 
     def refresh_state(self):
         st = self.state = reports.current_state(self.win.ctx.con, self.win.ctx.clock().date(),
@@ -1021,10 +1096,13 @@ class MainWindow(QMainWindow):
         for w, label in ((self.invoice, "Facturar (F2)"), (self.consult, "Consultar (F3)"),
                          (self.clients, "Clientes y facturas (F4)"), (self.reports, "Reportes (F5)"),
                          (self.settings_tab, "Configuración")):
-            self.tabs.addTab(w, label)
-        self.setCentralWidget(self.tabs)
+            self.tabs.addTab(self._scroll(w), label)
+        self.setCentralWidget(self._shell())
         self.resize(1280, 800)
         self.refresh_title()
+        self.design = designs.get(designs.CLASSIC)  # gcc.app aplica el diseño del programa con set_design
+        if designs.dev_mode():
+            self._design_menu()
         for key, fn in (("F2", lambda: self.go(0, self.invoice.phone)), ("F3", lambda: self.go(1, self.consult.search)),
                         ("F4", lambda: self.go(2, self.clients.search)), ("F5", lambda: self.go(3, None)),
                         ("F9", self.invoice.create), ("Ctrl+P", self.consult.reprint)):
@@ -1038,6 +1116,182 @@ class MainWindow(QMainWindow):
     def refresh_title(self):
         s = self.ctx.settings
         self.setWindowTitle(f"GC&C {__version__} — {s.get('business.name')} — {s.get('branch.name')}")
+        today = dates.show_date(self.ctx.clock().date())
+        modern = self.design.page_title if hasattr(self, "design") else False
+        self.bar_info.setText(f"{s.get('business.name')}  ·  {s.get('branch.name')}  ·  {today}")
+        if modern:
+            self.header_info.setText(f"{s.get('branch.name')}  ·  {today}")
+        else:
+            self.header_info.setText(f"<span style='font-size:13pt; font-weight:700'>{s.get('business.name')}</span>"
+                                     f"&nbsp;&nbsp;·&nbsp;&nbsp;{s.get('branch.name')}&nbsp;&nbsp;·&nbsp;&nbsp;{today}")
+        self.brand.setText(f"<div style='font-size:11pt; font-weight:700'>{s.get('business.name')}</div>"
+                           f"<div style='font-size:9pt; font-weight:400'>{s.get('branch.name')}</div>")
+
+    # --- diseño (la navegación alternativa y el menú solo se usan en desarrollo; ver ui/designs.py) ---
+    NAV = (("Facturar", "F2", "factura"), ("Consultar", "F3", "buscar"), ("Clientes y facturas", "F4", "clientes"),
+           ("Reportes", "F5", "reportes"), ("Configuración", "", "ajustes"))
+    STD_ICONS = (QStyle.StandardPixmap.SP_FileIcon, QStyle.StandardPixmap.SP_FileDialogContentsView,
+                 QStyle.StandardPixmap.SP_DirHomeIcon, QStyle.StandardPixmap.SP_FileDialogDetailedView,
+                 QStyle.StandardPixmap.SP_FileDialogInfoView)
+
+    @staticmethod
+    def _scroll(page: QWidget) -> QScrollArea:
+        """Cada pantalla se desplaza si no cabe: así la ventana entra en 1366x768 aunque la letra sea grande."""
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.Shape.NoFrame)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        area.setWidget(page)
+        return area
+
+    def _shell(self) -> QWidget:
+        """[barra lateral (marca + pantallas)] [cabecera (título + sede) / pantallas]. Lo extra va oculto en «clásico»."""
+        shell = QWidget()
+        outer = QHBoxLayout(shell)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        self.side_panel = QWidget()
+        self.side_panel.setObjectName("lateral")
+        self.side_panel.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.side_panel.setFixedWidth(220)
+        side = QVBoxLayout(self.side_panel)
+        side.setContentsMargins(0, 0, 0, 0)
+        side.setSpacing(0)
+        self.brand = QLabel()
+        self.brand.setObjectName("marca")
+        self.brand.setWordWrap(True)
+        self.brand.hide()
+        side.addWidget(self.brand)
+        self.side_nav = QListWidget()
+        self.side_nav.setObjectName("navegacion")
+        side.addWidget(self.side_nav, 1)
+        self.side_panel.hide()
+
+        content = QVBoxLayout()
+        content.setContentsMargins(0, 0, 0, 0)
+        content.setSpacing(0)
+        self.header_band = QWidget()
+        self.header_band.setObjectName("cabecera")
+        self.header_band.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        hb = QHBoxLayout(self.header_band)
+        hb.setContentsMargins(0, 0, 0, 0)
+        self.page_title = QLabel()
+        self.page_title.setObjectName("tituloPagina")
+        self.page_title.hide()
+        self.header_info = QLabel()
+        self.header_info.setObjectName("infoSede")
+        hb.addWidget(self.page_title)
+        hb.addWidget(self.header_info, 1)
+        self.header_band.hide()
+        content.addWidget(self.header_band)
+        content.addWidget(self.tabs, 1)
+
+        self.nav_bar = QToolBar("Pantallas")
+        self.nav_bar.setObjectName("barraNav")
+        self.nav_bar.setMovable(False)
+        self.nav_bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        group = QActionGroup(self)
+        for i, (label, key, _) in enumerate(self.NAV):
+            self.side_nav.addItem(QListWidgetItem(label))
+            act = self.nav_bar.addAction(label)
+            act.setCheckable(True)
+            act.setToolTip(f"{label} ({key})" if key else label)
+            group.addAction(act)
+            act.triggered.connect(lambda _=False, i=i: self.tabs.setCurrentIndex(i))
+        self._nav_look(designs.get(designs.CLASSIC))
+        self.side_nav.currentRowChanged.connect(self.tabs.setCurrentIndex)
+        self.tabs.currentChanged.connect(self._sync_nav)
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.nav_bar.addWidget(spacer)
+        self.bar_info = QLabel()
+        self.bar_info.setObjectName("infoSede")
+        self.nav_bar.addWidget(self.bar_info)
+        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, self.nav_bar)
+        self.nav_bar.hide()
+
+        outer.addWidget(self.side_panel)
+        outer.addLayout(content, 1)
+        self._sync_nav(self.tabs.currentIndex())
+        return shell
+
+    def _nav_look(self, design: designs.Design):
+        """Textos e iconos de la navegación según el diseño."""
+        c = design.colors
+        for i, (label, key, name) in enumerate(self.NAV):
+            if design.line_icons:
+                side_icon = icons.icon(name, c["side_text"], c.get("side_sel_text", c["side_text"]))
+                bar_icon = side_icon
+            else:
+                side_icon = bar_icon = self.style().standardIcon(self.STD_ICONS[i])
+            text = f"{label}\n{key}" if key and design.nav_keys else label
+            item = self.side_nav.item(i)
+            item.setText(text)
+            item.setIcon(side_icon)
+            item.setToolTip(key)
+            act = self.nav_bar.actions()[i]
+            act.setText(f"{label}  {key}" if key and design.nav_keys else label)
+            act.setIcon(bar_icon)
+        size = QSize(20, 20) if design.line_icons else QSize(32, 32)
+        self.side_nav.setIconSize(size)
+        self.nav_bar.setIconSize(QSize(18, 18) if design.line_icons else QSize(24, 24))
+
+    def _sync_nav(self, index: int):
+        if self.side_nav.currentRow() != index:
+            self.side_nav.setCurrentRow(index)
+        acts = self.nav_bar.actions()
+        if 0 <= index < len(acts):
+            acts[index].setChecked(True)
+            self.page_title.setText(self.NAV[index][0])
+
+    def _design_menu(self):
+        menu = self.menuBar().addMenu("Diseño (dev)")
+        group = QActionGroup(self)
+        for d in designs.DESIGNS.values():
+            act = menu.addAction(d.name)
+            act.setCheckable(True)
+            act.setChecked(d.key == designs.CLASSIC)
+            act.setToolTip(d.description)
+            act.setData(d.key)
+            group.addAction(act)
+            act.triggered.connect(lambda _=False, k=d.key: self.set_design(designs.get(k)))
+        menu.setToolTipsVisible(True)
+        self.design_actions = group
+
+    def set_design(self, design: designs.Design):
+        designs.apply(QApplication.instance(), design)
+        self.design = design
+        self.header_band.setVisible(design.header)
+        self.page_title.setVisible(design.page_title)
+        self.header_info.setAlignment((Qt.AlignmentFlag.AlignRight if design.page_title else Qt.AlignmentFlag.AlignLeft)
+                                      | Qt.AlignmentFlag.AlignVCenter)
+        self.brand.setVisible(design.page_title)
+        self.side_panel.setVisible(design.nav == "lateral")
+        self.nav_bar.setVisible(design.nav == "barra")
+        self.tabs.tabBar().setVisible(design.nav == "pestanas")
+        self.tabs.setDocumentMode(design.nav != "pestanas")
+        self._nav_look(design)
+        self.refresh_title()
+        big = design.font_pt >= 11
+        self.invoice.set_columns(design.columns, 360 if big else 300)
+        self.consult.set_columns(design.columns, 640 if big else 540)
+        self.reports.set_compact(design.nav == "lateral" or big)
+        font = QApplication.font()
+        row_h = QFontMetrics(font).height() + (16 if design.page_title else 12)
+        for t in self.findChildren(QTableWidget):
+            t.setAlternatingRowColors(design.alt_rows)
+            t.setShowGrid(design.grid)
+            if t.property("fila0") is None:
+                t.setProperty("fila0", t.verticalHeader().defaultSectionSize())
+            t.setFont(font)
+            t.horizontalHeader().setFont(font)
+            t.verticalHeader().setDefaultSectionSize(max(int(t.property("fila0")), row_h) if design.font_pt
+                                                     else int(t.property("fila0")))
+        for act in getattr(self, "design_actions", QActionGroup(self)).actions():
+            act.setChecked(act.data() == design.key)
+        if designs.dev_mode():
+            self.status(f"Diseño: {design.name}")
 
     def status(self, text: str):
         self.statusBar().showMessage(text, 8000)
@@ -1048,7 +1302,7 @@ class MainWindow(QMainWindow):
             focus.setFocus()
 
     def tab_changed(self, index: int):
-        w = self.tabs.widget(index)
+        w = self.tabs.widget(index).widget()
         if w is self.clients:
             self.clients.refresh()
         if w is self.reports:
@@ -1058,7 +1312,7 @@ class MainWindow(QMainWindow):
 
     def open_bill(self, bill_id):
         if bill_id is not None:
-            self.tabs.setCurrentWidget(self.consult)
+            self.tabs.setCurrentIndex(1)
             self.consult.load(bill_id)
 
     def reload_all(self):
