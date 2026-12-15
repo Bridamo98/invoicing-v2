@@ -8,7 +8,7 @@ Programa de escritorio para **Gamuzas, Cuero & Color**: factura prendas, registr
 
 Reemplaza a la v1 (repo [`Bridamo98/invoicing`](https://github.com/Bridamo98/invoicing)), que se mantiene solo para arreglos urgentes mientras las sedes migran.
 
-> **Estado: MVP funcional (0.4.0).** Diseño visual «Fresco» en toda la interfaz, con los botones de Windows en español. Asistente que revisa e instala la impresora térmica con un clic. Todas las funciones de la v1 (verificado pantalla por pantalla contra la v1 real, ver [1.1](#11-equivalencia-con-la-v1-pantalla-por-pantalla)) más las mejoras propuestas. Ver [Próximos pasos](#14-próximos-pasos).
+> **Estado: MVP funcional (0.4.1).** Diseño visual «Fresco» en toda la interfaz, con los botones de Windows en español, e ícono propio en ventanas, ejecutables, instalador y accesos directos. Asistente que revisa e instala la impresora térmica con un clic. Todas las funciones de la v1 (verificado pantalla por pantalla contra la v1 real, ver [1.1](#11-equivalencia-con-la-v1-pantalla-por-pantalla)) más las mejoras propuestas. Ver [Próximos pasos](#14-próximos-pasos).
 
 ---
 
@@ -1000,6 +1000,10 @@ Ejemplo de `.gccconfig` para cambiar el teléfono en el recibo de la sede 2:
 
 ### Pruebas manuales hechas el 14/12/2026 en la PC de desarrollo (Windows 10 Home)
 
+> **0.4.1 (15/12/2026)**: ícono del programa (percha sobre placa verde azulado). CI en verde: compilación, ícono
+> del instalador revisado en el archivo (9 tamaños, 16–256 px) y prueba de instalación en Windows limpio.
+> Falta verlo en pantalla tras actualizar desde la 0.4.0 con *Buscar actualización*.
+>
 > **0.4.0 (15/12/2026)**: diseño «Fresco» en el programa instalado. Capturas reales de todas las pantallas en 1366×768
 > (`scripts/capturas_ui.py`), compilación completa (104 pruebas, autoprueba del exe, instalador) y el `gcc.exe`
 > compilado abierto con datos: diseño Fresco, botones de Qt en español (la traducción viaja dentro del exe) y flechas
@@ -1149,7 +1153,7 @@ Lo que se aprendió al hacerlo:
 - Con QSS activo, `QApplication.setFont` no llega a todos los widgets: el tamaño de letra se fija en el QSS.
 - Facturar y Consultar pueden pasar de apilado a dos columnas sin rehacerse (`set_columns`), con `QBoxLayout.setDirection`.
 - Los iconos de línea (`ui/icons.py`) se dibujan con QPainter: sin archivos ni licencias, nítidos y del color del diseño.
-- El ícono del programa (`ui/app_icon.py`: percha clara sobre placa color cuero con costura) también se dibuja con QPainter. Lo usan las ventanas y la barra de tareas, y `build.ps1` genera con él `build\gcc.ico` para `gcc.exe`, `gcc-cli.exe`, el instalador y los accesos directos (`python -m gcc.ui.app_icon build\gcc.ico`). En 16–24 px no lleva costura y el trazo es más grueso.
+- El ícono del programa (`ui/app_icon.py`: percha clara sobre placa verde azulado de «Fresco», con costura) también se dibuja con QPainter. Lo usan las ventanas y la barra de tareas, y `build.ps1` genera con él `build\gcc.ico` para `gcc.exe`, `gcc-cli.exe`, el instalador y los accesos directos (`python -m gcc.ui.app_icon build\gcc.ico`). En 16–24 px no lleva costura y el trazo es más grueso.
 - Con barra lateral, Reportes no cabía a lo ancho: el rango manual baja a la segunda fila (`set_compact`), y si algo no
   cabe aparece una barra horizontal en vez de cortarse.
 - QSS no tiene sombras ni transiciones. `QGraphicsDropShadowEffect` existe, pero redibuja todo el bloque y en PCs débiles

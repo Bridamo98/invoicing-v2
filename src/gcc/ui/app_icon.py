@@ -1,4 +1,6 @@
-"""Ícono del programa: percha clara sobre una placa color cuero con costura (tintorería de cuero y gamuza).
+"""Ícono del programa: percha clara sobre una placa verde azulado con costura (tintorería de cuero y gamuza).
+
+Colores del diseño «Fresco» (acento #0E7C66).
 
 Se dibuja con QPainter en una cuadrícula de 256×256 (sin archivos). De aquí salen:
 - el ícono de las ventanas (`qicon()`), que Windows también usa en la barra de tareas;
@@ -16,11 +18,11 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 
 SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)  # los que pide Windows (escalas 100 %–250 % y vistas del Explorador)
-LEATHER_TOP = "#A35D36"
-LEATHER_BOTTOM = "#6E3A20"
-EDGE = "#5A2E18"
-CREAM = "#FFF6EE"
-STITCH = "#F3E6DC"
+TILE_TOP = "#159A80"
+TILE_BOTTOM = "#0A6654"
+EDGE = "#085445"
+CREAM = "#F7FFFC"
+STITCH = "#DDF2EC"
 
 
 def _hanger(top: float) -> QPainterPath:
@@ -50,13 +52,13 @@ def paint(painter: QPainter, size: int) -> None:
     radius = 44 if small else 52
 
     grad = QLinearGradient(QPointF(0, margin), QPointF(0, 256 - margin))
-    grad.setColorAt(0, QColor(LEATHER_TOP))
-    grad.setColorAt(1, QColor(LEATHER_BOTTOM))
+    grad.setColorAt(0, QColor(TILE_TOP))
+    grad.setColorAt(1, QColor(TILE_BOTTOM))
     painter.setBrush(grad)
     painter.setPen(Qt.PenStyle.NoPen if small else QPen(QColor(EDGE), 4))
     painter.drawRoundedRect(tile, radius, radius)
 
-    if size >= 40:  # costura de cuero
+    if size >= 40:  # costura, como en una prenda de cuero
         stitch = QColor(STITCH)
         stitch.setAlphaF(0.7)
         pen = QPen(stitch, 6 if size >= 128 else 8)
