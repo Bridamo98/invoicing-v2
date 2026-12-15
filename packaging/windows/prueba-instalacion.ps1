@@ -7,6 +7,7 @@
 #   4. Abre la ventana principal y el asistente de impresora unos segundos (prueba de humo).
 #   5. Desinstala y comprueba que C:\GCC\datos se conserva.
 #
+# Ojo: nada de funciones con nombres cortos (cli = Clear-Item): los alias de PowerShell ganan.
 # Uso (PowerShell como administrador, para poder instalar el driver):
 #   powershell -ExecutionPolicy Bypass -File prueba-instalacion.ps1 -Instalador .\gcc-setup-0.3.0.exe [-Anterior URL|archivo]
 param(
@@ -33,12 +34,13 @@ function Install-Gcc($exe) {
     if ($p.ExitCode -ne 0) { throw "El instalador terminó con código $($p.ExitCode)" }
     if (-not (Test-Path $Cli)) { throw "No quedó $Cli" }
 }
-function Cli([string[]]$a, [int[]]$ok = @(0)) {
+function Invoke-GccCli([string[]]$a, [int[]]$ok = @(0)) {
+    $ErrorActionPreference = 'Continue'  # en PS 5.1, una línea en stderr con 'Stop' sería una excepción
     $out = & $Cli @a 2>&1 | Out-String
     if ($ok -notcontains $LASTEXITCODE) { throw "gcc-cli $($a -join ' ') -> código $LASTEXITCODE`n$out" }
     return $out
 }
-function Json([string[]]$a, [int[]]$ok = @(0)) { return (Cli $a $ok | ConvertFrom-Json) }
+function Get-GccJson([string[]]$a, [int[]]$ok = @(0)) { return (Invoke-GccCli $a $ok | ConvertFrom-Json) }
 function Assert($cond, $msg) { if (-not $cond) { throw $msg } }
 
 $Instalador = (Resolve-Path $Instalador).Path
@@ -62,26 +64,26 @@ if ($Anterior) {
             $v1 = Join-Path $env:TEMP 'v1-mini.db'
             if (Test-Path $v1) { Remove-Item $v1 }
             & $py.Source (Join-Path $PSScriptRoot 'v1_mini.py') $v1
-            Cli @('--datos', $Datos, 'importar-v1', $v1, '--negocio', 'GAMUZAS PRUEBA', '--sede', '2',
+            Invoke-GccCli @('--datos', $Datos, 'importar-v1', $v1, '--negocio', 'GAMUZAS PRUEBA', '--sede', '2',
                   '--prefijo', 'S2', '--pin', '1234', '--modo-impresora', 'file') | Out-Null
         } else {
-            Cli @('--datos', $Datos, 'nueva-sede', '--negocio', 'GAMUZAS PRUEBA', '--sede', '2', '--prefijo', 'S2',
+            Invoke-GccCli @('--datos', $Datos, 'nueva-sede', '--negocio', 'GAMUZAS PRUEBA', '--sede', '2', '--prefijo', 'S2',
                   '--pin', '1234', '--modo-impresora', 'file') | Out-Null
         }
-        $script:before = Json @('--datos', $Datos, 'info')
+        $script:before = Get-GccJson @('--datos', $Datos, 'info')
         Write-Host ($before | ConvertTo-Json -Compress)
     }
 }
 
 Step 'Instalar versión nueva en silencio' {
     Install-Gcc $Instalador
-    $v = (Cli @('version')).Trim()
+    $v = (Invoke-GccCli @('version')).Trim()
     Assert ($v -match [regex]::Escape($expected)) "gcc-cli version dice '$v', se esperaba $expected"
 }
 
 if ($before) {
     Step 'Los datos se conservan tras actualizar' {
-        $after = Json @('--datos', $Datos, 'info')
+        $after = Get-GccJson @('--datos', $Datos, 'info')
         foreach ($k in 'negocio', 'sede', 'siguiente_factura', 'facturas', 'clientes') {
             Assert ("$($after.$k)" -eq "$($before.$k)") "$k cambió: '$($before.$k)' -> '$($after.$k)'"
         }
@@ -89,27 +91,27 @@ if ($before) {
     }
 } else {
     Step 'Crear sede nueva' {
-        Cli @('--datos', $Datos, 'nueva-sede', '--negocio', 'GAMUZAS PRUEBA', '--sede', '2', '--prefijo', 'S2',
+        Invoke-GccCli @('--datos', $Datos, 'nueva-sede', '--negocio', 'GAMUZAS PRUEBA', '--sede', '2', '--prefijo', 'S2',
               '--pin', '1234', '--modo-impresora', 'file') | Out-Null
     }
 }
 
 Step 'Impresora: revisión en un equipo sin impresora' {
-    $r = Json @('--datos', $Datos, 'impresora', 'revisar') @(0, 3)
+    $r = Get-GccJson @('--datos', $Datos, 'impresora', 'revisar') @(0, 3)
     Write-Host "Estado: $($r.status) - $($r.title)"
     Assert ($r.status -in 'sin-impresora', 'desconectada', 'lista', 'instalar') "Estado desconocido $($r.status)"
 }
 
 Step 'Impresora: instalar driver Generic / Text Only y la cola' {
     if (Test-Path $Prn) { Remove-Item $Prn -Force }
-    $r = Json @('impresora', 'instalar', '--puerto', $Prn, '--crear-puerto', '--nombre', $Cola, '--driver', 'Generic / Text Only') @(0, 2)
+    $r = Get-GccJson @('impresora', 'instalar', '--puerto', $Prn, '--crear-puerto', '--nombre', $Cola, '--driver', 'Generic / Text Only') @(0, 2)
     Assert $r.ok "No se instaló: $($r.error)"
     $q = Get-Printer -Name $Cola
     Write-Host "Cola: $($q.Name) driver=$($q.DriverName) puerto=$($q.PortName)"
 }
 
 Step 'Impresora: configurar con un clic e imprimir prueba (imagen ESC/POS)' {
-    $r = Json @('--datos', $Datos, 'impresora', 'configurar') @(0, 3)
+    $r = Get-GccJson @('--datos', $Datos, 'impresora', 'configurar') @(0, 3)
     Assert ($r.status -eq 'lista' -and $r.printer -eq $Cola) "Se esperaba '$Cola' lista; quedó $($r.status) / $($r.printer)"
     $deadline = (Get-Date).AddSeconds(30)
     while (-not ((Test-Path $Prn) -and (Get-Item $Prn).Length -gt 1000) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
@@ -123,7 +125,7 @@ Step 'Impresora: configurar con un clic e imprimir prueba (imagen ESC/POS)' {
 
 Step 'Impresora: modo texto' {
     Remove-Item $Prn -Force
-    Json @('--datos', $Datos, 'impresora', 'configurar', '--modo', 'text') | Out-Null
+    Get-GccJson @('--datos', $Datos, 'impresora', 'configurar', '--modo', 'text') | Out-Null
     Start-Sleep -Seconds 3
     $text = [Text.Encoding]::GetEncoding(850).GetString([IO.File]::ReadAllBytes($Prn))
     Assert ($text -match 'CLIENTE DE PRUEBA') 'El recibo en texto no trae el cliente de prueba'
