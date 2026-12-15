@@ -1,0 +1,37 @@
+<html><body style="font-family: 'DejaVu Sans'; font-size: 22px; color: #000;">
+<div align="center">
+{% if has_logo %}<img src="logo"><br>{% endif %}
+<span style="font-size: 34px; font-weight: bold;">{{ business.name }}</span><br>
+{% if business.subtitle %}<span style="font-size: 24px;">{{ business.subtitle }}</span><br>{% endif %}
+{% if business.address %}{{ business.address }}<br>{% endif %}
+{% if business.phone %}Tel: {{ business.phone }}<br>{% endif %}
+{% if business.nit %}NIT: {{ business.nit }}<br>{% endif %}
+</div>
+<hr>
+<div align="center"><span style="font-size: 32px; font-weight: bold;">{{ title }} {{ number }}</span></div>
+<table width="100%" cellspacing="0" cellpadding="1">
+<tr><td>Fecha:</td><td align="right">{{ created }}</td></tr>
+<tr><td>Cliente:</td><td align="right"><b>{{ client }}</b></td></tr>
+<tr><td>Teléfono:</td><td align="right">{{ phone }}</td></tr>
+{% if branch %}<tr><td>Sede:</td><td align="right">{{ branch }}</td></tr>{% endif %}
+</table>
+<hr>
+<table width="100%" cellspacing="0" cellpadding="2">
+<tr><td width="14%"><b>Cant</b></td><td width="58%"><b>Servicio / descripción</b></td><td width="28%" align="right"><b>Valor</b></td></tr>
+{% for it in items %}
+<tr><td>{{ it.qty }}</td><td>{{ it.service }}{% if it.description %} — {{ it.description }}{% endif %}{% if it.delivered %} (entregado){% endif %}</td><td align="right">{{ it.value|money }}</td></tr>
+{% endfor %}
+</table>
+<hr>
+<table width="100%" cellspacing="0" cellpadding="2">
+<tr><td><b>TOTAL ({{ qty_total }} prendas)</b></td><td align="right"><span style="font-size: 28px; font-weight: bold;">{{ total|money }}</span></td></tr>
+<tr><td>Abonado</td><td align="right">{{ paid|money }}</td></tr>
+<tr><td><b>SALDO</b></td><td align="right"><span style="font-size: 28px; font-weight: bold;">{{ balance|money }}</span></td></tr>
+</table>
+{% if void %}<div align="center"><span style="font-size: 34px; font-weight: bold;">*** ANULADA ***</span></div>{% endif %}
+<br>
+<div align="center"><img src="barcode"><br>{{ number }}</div>
+{% if conditions %}<p align="center" style="font-size: 19px;">{{ conditions }}</p>{% endif %}
+{% if footer %}<p align="center">{{ footer }}</p>{% endif %}
+<p align="center" style="font-size: 18px;">Impreso {{ printed }}</p>
+</body></html>

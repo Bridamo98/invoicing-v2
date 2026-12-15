@@ -1,0 +1,49 @@
+[project]
+name = "gcc"
+dynamic = ["version"]
+description = "Facturación para lavandería y tintorería GC&C (escritorio, sin internet)"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "PySide6-Essentials>=6.8,<7",
+    "Jinja2>=3.1",
+    "pywin32>=306; sys_platform == 'win32'",
+]
+
+[project.scripts]
+gcc = "gcc.app:main"
+gcc-cli = "gcc.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-qt>=4.4",
+    "ruff>=0.8",
+    "pyinstaller>=6.11; sys_platform == 'win32'",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/gcc/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gcc"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+qt_api = "pyside6"
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+preview = true
+explicit-preview-rules = true
+select = ["E", "F", "W", "I", "B", "UP", "PLW1514"]
+ignore = ["E501"]
