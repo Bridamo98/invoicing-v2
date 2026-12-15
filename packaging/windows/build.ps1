@@ -26,6 +26,8 @@ if (-not $SinPruebas) { Invoke-Checked $uv @('run', 'pytest') }
 $version = (& $uv run python -c "import gcc; print(gcc.__version__)").Trim()
 Write-Host "Version $version"
 if (Test-Path build\dist) { Remove-Item -Recurse -Force build\dist }
+# Icono de los ejecutables, el instalador y los accesos directos (dibujado en src\gcc\ui\app_icon.py).
+Invoke-Checked $uv @('run', 'python', '-m', 'gcc.ui.app_icon', 'build\gcc.ico')
 Invoke-Checked $uv @('run', 'pyinstaller', '--noconfirm', '--clean', '--log-level', 'WARN',
     '--distpath', 'build\dist', '--workpath', 'build\work', 'packaging\windows\gcc.spec')
 

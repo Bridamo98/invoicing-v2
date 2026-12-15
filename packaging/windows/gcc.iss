@@ -27,6 +27,7 @@ Compression=lzma2/max
 SolidCompression=yes
 CloseApplications=force
 RestartApplications=no
+SetupIconFile=..\..\build\gcc.ico
 UninstallDisplayIcon={app}\gcc.exe
 WizardStyle=modern
 SetupLogging=yes
@@ -49,8 +50,8 @@ Type: filesandordirs; Name: "{app}\_internal"
 Source: "..\..\build\dist\gcc\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\GCC Facturacion"; Filename: "{app}\gcc.exe"
-Name: "{autodesktop}\GCC Facturacion"; Filename: "{app}\gcc.exe"; Tasks: desktopicon
+Name: "{autoprograms}\GCC Facturacion"; Filename: "{app}\gcc.exe"; IconFilename: "{app}\gcc.exe"; AppUserModelID: "GamuzasCueroColor.GCC"
+Name: "{autodesktop}\GCC Facturacion"; Filename: "{app}\gcc.exe"; IconFilename: "{app}\gcc.exe"; AppUserModelID: "GamuzasCueroColor.GCC"; Tasks: desktopicon
 
 [Run]
 ; Revisión de la impresora térmica con un clic: detecta, instala la cola (pide UAC solo si hace falta),

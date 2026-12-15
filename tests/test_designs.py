@@ -104,6 +104,25 @@ def test_line_icons_are_drawn():
         assert 60 < inked < img.width() * img.height() // 3, name  # hay trazo, y no es un bloque relleno
 
 
+def test_app_icon_sizes_and_ico():
+    import struct
+
+    from gcc.ui import app_icon
+
+    for s in app_icon.SIZES:
+        img = app_icon.image(s)
+        assert img.width() == img.height() == s
+        assert img.pixelColor(s // 2, s - 1 - s // 6).alpha() == 255  # placa opaca
+        assert img.pixelColor(0, 0).alpha() == 0  # esquinas redondeadas transparentes
+    data = app_icon.ico_bytes()
+    reserved, kind, count = struct.unpack_from("<HHH", data)
+    assert (reserved, kind, count) == (0, 1, len(app_icon.SIZES))
+    for i, s in enumerate(app_icon.SIZES):
+        w, h, _, _, _, bpp, length, offset = struct.unpack_from("<BBBBHHII", data, 6 + 16 * i)
+        assert (w, h, bpp) == (s % 256, s % 256, 32)
+        assert data[offset:offset + 8] == b"\x89PNG\r\n\x1a\n" and offset + length <= len(data)
+
+
 def test_page_title_follows_screen(win):
     win.set_design(designs.get("profesional"))
     win.go(3, None)

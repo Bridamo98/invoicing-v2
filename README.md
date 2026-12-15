@@ -1149,6 +1149,7 @@ Lo que se aprendió al hacerlo:
 - Con QSS activo, `QApplication.setFont` no llega a todos los widgets: el tamaño de letra se fija en el QSS.
 - Facturar y Consultar pueden pasar de apilado a dos columnas sin rehacerse (`set_columns`), con `QBoxLayout.setDirection`.
 - Los iconos de línea (`ui/icons.py`) se dibujan con QPainter: sin archivos ni licencias, nítidos y del color del diseño.
+- El ícono del programa (`ui/app_icon.py`: percha clara sobre placa color cuero con costura) también se dibuja con QPainter. Lo usan las ventanas y la barra de tareas, y `build.ps1` genera con él `build\gcc.ico` para `gcc.exe`, `gcc-cli.exe`, el instalador y los accesos directos (`python -m gcc.ui.app_icon build\gcc.ico`). En 16–24 px no lleva costura y el trazo es más grueso.
 - Con barra lateral, Reportes no cabía a lo ancho: el rango manual baja a la segunda fila (`set_compact`), y si algo no
   cabe aparece una barra horizontal en vez de cortarse.
 - QSS no tiene sombras ni transiciones. `QGraphicsDropShadowEffect` existe, pero redibuja todo el bloque y en PCs débiles
@@ -1167,7 +1168,7 @@ Lo que se aprendió al hacerlo:
 
 | Archivo | Qué hace |
 |---|---|
-| `packaging/windows/gcc.spec` | PyInstaller: dos exe (`gcc`, `gcc-cli`) en una carpeta. Excluye módulos de Qt que no se usan. Sin UPX |
+| `packaging/windows/gcc.spec` | PyInstaller: dos exe (`gcc`, `gcc-cli`) en una carpeta, con el ícono `build\gcc.ico`. Excluye módulos de Qt que no se usan. Sin UPX |
 | `packaging/windows/gcc.iss` | Inno Setup: 64 bits, `PrivilegesRequired=lowest` (sin UAC, para que las actualizaciones sean silenciosas), `C:\GCC\app`, `datos` con `uninsneveruninstall`, `/NOLAUNCH` |
 | `packaging/windows/build.ps1` | sync → pruebas → PyInstaller → autoprueba del exe → ISCC → `latest.json` |
 | `.github/workflows/ci.yml` | Ubuntu (ruff + pytest), Windows (build completo) e `instalacion` (prueba en un Windows limpio). Con una etiqueta `v*` publica en Releases |

@@ -33,6 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication.instance() or QApplication([sys.argv[0], *qt_args])
     app.setApplicationName("GC&C")
     app.setApplicationVersion(__version__)
+    set_app_icon(app)
     spanish_qt(app)
     root = Path(args.datos) if args.datos else default_data_dir()
     paths = DataPaths(root).ensure()
@@ -103,6 +104,21 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         ctx.close()
         lock.unlock()
+
+
+def set_app_icon(app) -> None:
+    """Ícono de todas las ventanas. En Windows, un AppUserModelID propio hace que la barra de tareas muestre
+    este ícono también al correr desde el código (`uv run gcc`, que si no aparecería como python.exe)."""
+    from gcc.ui import app_icon
+
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("GamuzasCueroColor.GCC")
+        except Exception:
+            log.debug("No se pudo fijar el AppUserModelID", exc_info=True)
+    app.setWindowIcon(app_icon.qicon())
 
 
 def spanish_qt(app) -> bool:
