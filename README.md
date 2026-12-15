@@ -1,75 +1,801 @@
-# GC&C — facturación para lavandería y tintorería (v2)
+# GC&C v2 — Facturación para lavandería y tintorería
 
-Programa de escritorio para Windows 10/11 de 64 bits. Funciona sin internet. Se desarrolla en Linux (WSL) y se compila y prueba en Windows.
+Programa de escritorio para **Gamuzas, Cuero & Color**: factura prendas, registra abonos y entregas, imprime recibos en impresora térmica de 80 mm y saca reportes de caja.
 
-## Dónde vive cada cosa en una PC instalada
+- **Funciona sin internet** y en PCs modestas.
+- **Una instalación por sede**, cada una con su propia base de datos.
+- **Todo es gratuito**: no depende de ningún servicio de pago ni de un servidor que se pueda caer.
 
-| Carpeta | Qué hay | Actualizaciones |
+Reemplaza a la v1 (repo [`Bridamo98/invoicing`](https://github.com/Bridamo98/invoicing)), que se mantiene solo para arreglos urgentes mientras las sedes migran.
+
+> **Estado: MVP funcional (0.1.0).** Todas las funciones de la v1 más las mejoras propuestas. La interfaz funciona pero no tiene diseño visual todavía. Ver [Próximos pasos](#14-próximos-pasos).
+
+---
+
+## Contenido
+
+1. [Qué cambia respecto a la v1](#1-qué-cambia-respecto-a-la-v1)
+2. [Cómo funciona el sistema (visión general)](#2-cómo-funciona-el-sistema-visión-general)
+3. [Cómo está construido el código](#3-cómo-está-construido-el-código)
+4. [Modelo de datos y reglas de negocio](#4-modelo-de-datos-y-reglas-de-negocio)
+5. [Impresión](#5-impresión)
+6. [Instalar en una PC que no tiene nada](#6-instalar-en-una-pc-que-no-tiene-nada)
+7. [Migrar una sede que usa la v1](#7-migrar-una-sede-que-usa-la-v1)
+8. [Respaldos, restauración y cambio de PC](#8-respaldos-restauración-y-cambio-de-pc)
+9. [Actualizaciones](#9-actualizaciones)
+10. [Varias sedes](#10-varias-sedes)
+11. [Cómo se probó](#11-cómo-se-probó)
+12. [Desarrollo: entorno y ciclo de trabajo](#12-desarrollo-entorno-y-ciclo-de-trabajo)
+13. [Contenerización: qué se analizó y qué se decidió](#13-contenerización-qué-se-analizó-y-qué-se-decidió)
+14. [Próximos pasos](#14-próximos-pasos)
+15. [Soporte técnico (gcc-cli y problemas comunes)](#15-soporte-técnico)
+
+---
+
+## 1. Qué cambia respecto a la v1
+
+| Tema | v1 | v2 |
 |---|---|---|
-| `C:\GCC\app` | el programa (`gcc.exe`, `gcc-cli.exe`) | se reemplaza completa |
-| `C:\GCC\datos\gcc.db` | **la base de datos** (clientes, facturas, pagos y configuración) | nunca se toca |
-| `C:\GCC\datos\respaldos` | 14 diarios, 12 mensuales, eventos (antes de migrar o restaurar) y el original de la v1 | — |
-| `C:\GCC\datos\logs` | registro de errores | — |
-| `C:\GCC\datos\config\entrante` | `.gccconfig` que llegan por Syncthing o USB; se aplican al abrir | — |
+| Instalar o actualizar | Compilar en modo carpeta y copiar todo a mano sin pisar la `.db` | Un instalador de **29 MB** (`gcc-setup-X.exe`). Actualiza en silencio y **nunca toca los datos** |
+| Datos | `static_dependencies\migration_test.db`, mezclada con el programa | `C:\GCC\datos\gcc.db`, separada del programa (`C:\GCC\app`) |
+| Configuración del recibo | Escrita en el código (`utils.py`) | Guardada en la base y editable desde la app; se lee en cada impresión |
+| Nueva sede | Copiar el programa, copiar la base y borrar clientes a mano | Asistente: sede nueva, copiar solo clientes, fijar consecutivo |
+| Migración | — | Importador validado: si no cuadra un peso, no guarda nada |
+| Caja | Se calculaba desde las facturas, así que un día cerrado cambiaba después | Libro de pagos con fecha: un día cerrado no cambia nunca |
+| Anular | `DELETE` y reajuste del autoincremento | Anulación con PIN y motivo; la devolución queda registrada |
+| Respaldos | Manuales | Automáticos (14 diarios + 12 mensuales) y antes de cada cambio delicado |
+| Impresión | HTML → wkhtmltopdf → PDF → Ghostscript → gsprint (≈125 MB, 2014–2020) | HTML → imagen con Qt → ESC/POS directo (0 MB extra). Vista previa idéntica, PDF y código de barras |
+| Error de "mes actual" en diciembre | Cerraba la app | Corregido (y cubierto por pruebas) |
+| Arquitectura | 32 bits, Python 3.9, PyQt5 5.9, Miniconda | 64 bits, Python 3.12, PySide6 (Qt 6), uv |
 
-## Primera vez en una sede
+---
 
-El asistente ofrece tres caminos:
+## 2. Cómo funciona el sistema (visión general)
 
-1. **Sede nueva**: base vacía. Opcionalmente copia solo los clientes de otra base y fija el número de la primera factura.
-2. **Migrar desde la v1**: elige el `.db` viejo. Se archiva una copia intacta, se convierten fechas, estados y pagos, se validan conteos y sumas, y la numeración continúa. Si algo no cuadra, no se guarda nada.
-3. **Restaurar un respaldo** de la v2.
+Esta sección explica el comportamiento completo sin entrar al código: qué piezas hay, qué se guarda y dónde, y qué pasa paso a paso en cada proceso.
 
-Lo mismo se puede hacer sin ventana:
+### 2.1 Mapa general
+
+```mermaid
+flowchart LR
+    subgraph PC["PC de la sede (Windows 10/11, 64 bits)"]
+        direction TB
+        APP["C:\GCC\app<br/>gcc.exe (ventana)<br/>gcc-cli.exe (soporte)"]
+        DB[("C:\GCC\datos\gcc.db<br/>clientes, facturas, pagos,<br/>configuración, logo")]
+        FILES["C:\GCC\datos\<br/>respaldos · logs · config · impresiones"]
+        PRN["Impresora térmica<br/>(cola de Windows, USB o red)"]
+        APP -- "lee y escribe" --> DB
+        APP -- "copias, registros" --> FILES
+        APP -- "bytes ESC/POS" --> PRN
+    end
+    REL["latest.json + instalador<br/>(GitHub Releases, carpeta o USB)"]
+    SYNC["Carpeta Syncthing<br/>(PC del dueño)"]
+    REL -. "opcional: buscar actualización" .-> APP
+    FILES -. "opcional: copia diaria" .-> SYNC
+    SYNC -. "opcional: .gccconfig" .-> FILES
+```
+
+Hay tres ideas que explican casi todo:
+
+1. **Programa y datos están separados.** `C:\GCC\app` se puede borrar y reinstalar cuando sea. Lo valioso es `C:\GCC\datos\gcc.db`, y nada del instalador lo toca.
+2. **Todo lo que importa vive en un solo archivo**, `gcc.db`: datos, configuración del recibo, logo, servicios, PIN (cifrado) y bitácora. Respaldar o mover una sede es copiar ese archivo.
+3. **Nada depende de internet.** Las únicas conexiones son opcionales: consultar si hay actualización (falla en silencio) y Syncthing, que es un programa aparte.
+
+### 2.2 Qué se guarda y dónde
+
+| Dato | Dónde | Cuándo se escribe | ¿Va en los respaldos? |
+|---|---|---|---|
+| Clientes | `gcc.db` → `clients` | Al facturar a un teléfono nuevo, al editar un cliente, al migrar | Sí |
+| Facturas y su estado | `gcc.db` → `bills` | Al facturar, entregar o anular. Nunca se borran | Sí |
+| Artículos de cada factura | `gcc.db` → `bill_items` | Al facturar; la fecha de entrega se pone al entregar | Sí |
+| Dinero (abonos, pagos, devoluciones) | `gcc.db` → `payments` | En cada movimiento de dinero, con su fecha y hora | Sí |
+| Bitácora de acciones | `gcc.db` → `audit_log` | En cada acción importante | Sí |
+| Negocio, recibo, impresora, sede, URL de actualización | `gcc.db` → `settings` | Asistente, Configuración, `.gccconfig` | Sí |
+| PIN de administrador | `gcc.db` → `settings.admin.pin_hash` | Asistente o "Cambiar PIN". Solo el hash PBKDF2, nunca el PIN | Sí |
+| Logo | `gcc.db` → `assets` | Configuración → Cargar logo | Sí |
+| Servicios y precios sugeridos | `gcc.db` → `services` | Configuración → Servicios | Sí |
+| Versión del esquema | `gcc.db` → `PRAGMA user_version` | Al migrar el esquema | Sí |
+| Cambios aún no consolidados | `gcc.db-wal`, `gcc.db-shm` | Mientras el programa está abierto (modo WAL). Son parte de la base: **no borrarlos con el programa abierto** | La copia de respaldo los incluye |
+| Respaldos | `datos\respaldos\{diarios,mensuales,eventos,v1-original}` | Al abrir (diario y mensual), antes de migrar, restaurar o actualizar, al importar la v1 | — |
+| Registro de errores | `datos\logs\gcc.log` (5 × 1 MB) | Siempre | No |
+| Configuración remota | `datos\config\entrante` → `aplicada` | Llega por Syncthing o USB; se procesa al abrir | No |
+| Recibos en modo "Archivo" | `datos\impresiones` | Al imprimir en ese modo | No |
+| Instaladores descargados | `datos\actualizaciones` | Al actualizar | No |
+| Candado de instancia única | `datos\gcc.lock` | Mientras la ventana está abierta | No |
+| El programa | `C:\GCC\app` (`gcc.exe`, `gcc-cli.exe`, `_internal\`: Python, Qt, plantillas, fuentes, migraciones SQL) | Instalador | No (se reinstala) |
+| Registro de Windows | Solo la entrada de desinstalación (usuario actual) y los accesos directos | Instalador | No |
+
+En la nube no se guarda nada.
+
+### 2.3 Flujos paso a paso
+
+#### Arranque del programa (cada vez que se abre `gcc.exe`)
+
+```mermaid
+flowchart TD
+    A[gcc.exe] --> B["Ubicar datos:<br/>--datos, GCC_DATOS o ..\datos"]
+    B --> C[Crear carpetas que falten<br/>y abrir el log]
+    C --> D{¿Ya hay otra<br/>ventana abierta?}
+    D -- sí --> X[Avisar y salir]
+    D -- no --> E["Abrir gcc.db<br/>(la crea si no existe)"]
+    E --> F{¿Migraciones<br/>pendientes?}
+    F -- sí --> G[Respaldo antes-vN<br/>y aplicar cada SQL<br/>en una transacción]
+    F -- no --> H
+    G --> H[Aplicar .gccconfig<br/>de config\entrante]
+    H --> I[Respaldo diario / mensual<br/>si no existe el de hoy]
+    I --> J{¿Sede configurada?}
+    J -- no --> K[Asistente de<br/>primera ejecución]
+    K -- cancelado --> Y[Salir sin cambios]
+    K -- listo --> L
+    J -- sí --> L[Ventana principal]
+    L --> M[En segundo plano:<br/>¿hay actualización?]
+```
+
+Detalles:
+- La base se abre con `journal_mode=WAL` (rápida y segura ante cortes de luz), `foreign_keys=ON` y `synchronous=NORMAL`.
+- Si la base viene de una versión **más nueva** del programa, no se abre (para no dañarla): hay que actualizar el programa.
+- Un error inesperado en cualquier botón se registra en el log y se muestra en un mensaje. La ventana no se cierra.
+- Al cerrar se hace `PRAGMA optimize`, se cierra la base y se libera el candado.
+
+#### Instalación limpia (PC sin nada)
+
+1. **El instalador** (`gcc-setup-X.exe`, sin permisos de administrador):
+   - copia el programa a `C:\GCC\app`,
+   - crea `C:\GCC\datos` vacía (marcada para que ni el desinstalador la borre),
+   - crea los accesos directos,
+   - abre `gcc.exe`.
+2. **El arranque** crea `gcc.db` con el esquema 1 y los servicios Lavado, Tintura y Arreglo. Hace el primer respaldo diario y, como la sede no está configurada, abre el asistente.
+3. **El asistente, opción "Sede nueva"**, en una sola transacción:
+   - guarda `business.*`, `ticket.*`, `printer.*`, `branch.*` y el hash del PIN en `settings`,
+   - fija el primer número de factura en `sqlite_sequence`, si se pidió,
+   - copia los clientes de otra base, si se eligió,
+   - marca `setup.completed = 1`,
+   - escribe `SETUP_NEW` en la bitácora.
+4. Desde ese momento, cada arranque va directo a la ventana principal.
+
+#### Migración desde la v1
+
+1. Se elige `migration_test.db`. El programa comprueba que tenga las tablas `Clients`, `Bills` y `Articles`.
+2. Se **copia** a `respaldos\v1-original\` y se trabaja sobre esa copia, abierta en solo lectura. El archivo original nunca se modifica.
+3. Se verifica que la base nueva esté vacía.
+4. En una sola transacción:
+   1. Se insertan los clientes.
+   2. Se insertan las facturas con su mismo número, convirtiendo fechas y estados.
+   3. Se insertan los pagos: el abono en la fecha de creación y el saldo en la fecha de entrega si estaba entregada.
+   4. Se insertan los artículos, marcando entregados los que lo estaban.
+   5. El consecutivo continúa.
+5. **Validación**: el número de facturas, la suma de totales, el número de artículos y el de clientes deben coincidir con la v1. Si algo no cuadra, **se deshace todo** y la base queda vacía.
+6. Se guardan los datos del negocio, la sede y la impresora del asistente, y se marca la sede como configurada.
+7. Se muestra el resumen y las advertencias (por ejemplo, clientes creados como `SIN NOMBRE`). También quedan en el log.
+
+#### Restauración de un respaldo (misma PC o PC nueva)
+
+1. Se verifica el archivo elegido:
+   - que sea una base sana (`PRAGMA integrity_check`),
+   - que sea de la v2,
+   - que no venga de una versión más nueva.
+2. La base actual (si existe) se respalda en `respaldos\eventos\…-antes-de-restaurar.db`.
+3. Se cierra la conexión, se borran `-wal` y `-shm` y se reemplaza `gcc.db` por una copia del respaldo.
+4. Se vuelve a abrir. Si el respaldo era de un esquema anterior, se migra solo.
+5. La configuración, el logo y el PIN vuelven con la base, porque viven dentro de ella. En una PC nueva quizá haya que elegir otra vez la impresora.
+
+#### Facturar
+
+1. Se escribe el teléfono:
+   - si el cliente existe, aparece su nombre;
+   - si no, se pide el nombre.
+2. Se agregan artículos: cantidad, servicio (con precio sugerido), descripción y valor. Se puede poner un abono.
+3. **Generar (F9)**:
+   1. Se valida: teléfono, al menos un artículo, valores ≥ 0, abono ≤ total.
+   2. En una transacción:
+      - se crea o actualiza el cliente,
+      - se crea la factura en `PENDING`,
+      - se guardan los artículos,
+      - se registra un `DEPOSIT` en `payments` si hubo abono,
+      - se escribe `CREATE` en la bitácora.
+4. **Imprimir**: se lee la configuración **en ese momento** y se imprimen RECIBO y COPIA. Si la impresora falla, la factura ya quedó guardada: se avisa y se reimprime desde *Consultar*.
+
+#### Consultar, abonar, entregar y anular
+
+- **Buscar**: por número (`S2-2115` o `2115`), escaneando el código de barras del recibo, o por teléfono (muestra las facturas abiertas).
+- **Abonar**: inserta un `DEPOSIT` con la fecha de hoy. El saldo baja porque se recalcula: total − pagos.
+- **Entregar seleccionados**: marca la fecha de entrega en esos artículos y registra el pago recibido como `BALANCE` (puede ser 0). La factura pasa a `PARTIAL`.
+- **Entregar todo y saldar**: exige pagar el saldo completo. Marca todos los artículos y la factura pasa a `DELIVERED` con fecha de entrega.
+- **Anular**: pide el PIN y el motivo.
+  - La factura pasa a `VOID`; no se borra nada y el número no se reutiliza.
+  - Si había pagos, se registra un `REFUND` negativo **con la fecha de hoy** y se avisa cuánto devolver al cliente.
+
+Todas estas acciones se escriben en `audit_log`.
+
+#### Imprimir un recibo
+
+```mermaid
+flowchart LR
+    A[Factura + configuración<br/>leída en ese momento] --> B[Plantilla recibo.html<br/>Jinja2]
+    B --> C[Qt dibuja imagen<br/>576 px, fuente incluida]
+    C --> D{Modo}
+    D -- Imagen --> E[Blanco y negro, 1 bit<br/>→ ESC/POS GS v 0 por bandas] --> F[Cola de Windows RAW]
+    D -- Red --> E2[Igual que Imagen] --> G[IP:9100]
+    D -- Driver --> H[QPrinter → driver]
+    D -- Texto --> I[Líneas de texto<br/>ESC/POS, página 850] --> F
+    D -- Archivo --> J[PNG + .escpos<br/>en datos\impresiones]
+    C --> K[Vista previa / PDF]
+```
+
+La vista previa y el PDF salen de **la misma imagen** que se imprime. El logo se convierte a blanco y negro con tramado para que se vea bien en papel térmico. El código de barras es CODE128 con el número de factura.
+
+#### Reportes
+
+- **Del periodo elegido**:
+  - *facturado*: facturas no anuladas, por fecha de creación;
+  - *prendas recibidas y entregadas*: por fecha de creación y de entrega;
+  - *anuladas*: por fecha de anulación;
+  - ***dinero recibido***: suma de `payments` por la **fecha del pago**, separado en abonos, pagos al entregar y devoluciones.
+- **Estado actual**: facturas pendientes, prendas por entregar, dinero por cobrar y facturas sin reclamar con más de N días.
+- **Cierre de caja**: el mismo reporte impreso en la térmica.
+- **Consolidado**: abre en solo lectura las bases de varias sedes y suma.
+
+Como el dinero se cuenta por la fecha del pago, anular o entregar hoy una factura vieja cambia el reporte de **hoy**, nunca el de un día ya cerrado.
+
+#### Respaldos automáticos
+
+Al abrir el programa:
+- si no existe `respaldos\diarios\gcc-AAAA-MM-DD.db`, se crea y se borran los más viejos (quedan 14);
+- igual con `mensuales\gcc-AAAA-MM.db` (quedan 12);
+- si "Copia diaria también en" tiene una carpeta, se copia allí como `gcc-sedeN.db`.
+
+Los respaldos de eventos (antes de migrar, restaurar o actualizar) no se borran solos.
+
+#### Actualización
+
+```mermaid
+sequenceDiagram
+    participant App as gcc.exe 0.1.0
+    participant Src as latest.json (Releases / carpeta / USB)
+    participant Inst as gcc-setup-0.1.1.exe
+    App->>Src: GET latest.json, máximo 3 s, sin red no pasa nada
+    Src-->>App: versión 0.1.1, url, sha256
+    App->>Src: descargar instalador
+    App->>App: verificar SHA-256 (si no coincide, se descarta)
+    App->>App: respaldo "antes-de-0.1.1"
+    App->>Inst: ejecutar /VERYSILENT y cerrarse
+    Inst->>Inst: reemplazar C:\GCC\app (datos intactos)
+    Inst->>App: abrir gcc.exe 0.1.1
+    App->>App: migrar esquema si hace falta (con respaldo)
+```
+
+#### Configuración remota y varias sedes
+
+- **Del dueño a la sede**: un `.gccconfig` (JSON) dejado en `datos\config\entrante` se aplica al abrir el programa y se mueve a `aplicada`.
+  - Si trae `branch_id`, solo lo aplica esa sede.
+  - Nunca cambia el PIN ni la identidad de la sede.
+- **De la sede al dueño**: la copia diaria `gcc-sedeN.db` llega por Syncthing a la PC del dueño, que la abre en Reportes → *Consolidado*.
+
+### 2.4 Tecnologías y por qué se eligieron
+
+| Necesidad | Elegido | Alternativas consideradas | Por qué |
+|---|---|---|---|
+| Lenguaje | **Python 3.12, 64 bits** | C#/.NET, Electron, Tauri | El mismo lenguaje de la v1 (se reaprovecha el conocimiento del negocio). Rápido de iterar; el rendimiento está de sobra para una caja |
+| Interfaz gráfica | **PySide6 (Qt 6)** | PyQt5 (v1), Tkinter, web local | Qt es nativo y ligero en PCs lentas, y además dibuja el recibo, hace PDF y maneja impresoras: una sola librería para todo. PySide6 es LGPL (sin problema de licencia) y tiene soporte activo; Qt 5 ya no recibe parches públicos. PyQt5 sigue siendo la opción si alguna PC tiene Windows 7/8 |
+| Base de datos | **SQLite** en modo WAL | PostgreSQL/MySQL, base en la nube | No hay servidor que instalar ni que se caiga. Es un solo archivo, fácil de respaldar y mover, y funciona sin internet. WAL la hace rápida y resistente a cortes de luz |
+| Versiones del esquema | **`PRAGMA user_version` + archivos SQL numerados** | Alembic | Sin dependencias extra; cada cambio es un archivo, transaccional y con respaldo previo |
+| Plantilla del recibo | **Jinja2 → HTML** | Recibo armado en código | El diseño del recibo se edita como HTML, y Jinja2 escapa caracteres raros en nombres y descripciones |
+| Dibujar el recibo | **QTextDocument → imagen** | wkhtmltopdf + Ghostscript + gsprint (v1) | La cadena de la v1 pesaba ~125 MB, tenía software abandonado (2014–2020) y dependía de un PDF temporal. Ahora es 0 MB extra, más rápido, y la vista previa es exactamente lo impreso |
+| Hablar con la impresora | **ESC/POS crudo** (codificador propio) por la cola de Windows | python-escpos, imprimir siempre por el driver | El codificador son ~100 líneas sin dependencias y se puede probar. El modo crudo es el más rápido y funciona incluso con el driver genérico de Windows. El modo driver queda como alternativa |
+| Acceso a impresoras de Windows | **pywin32** | — | Es la forma estándar de enviar un trabajo RAW a una cola |
+| Seguridad del PIN | **PBKDF2-SHA256** (biblioteca estándar) | Guardar el PIN tal cual | Si alguien copia la base, no puede leer el PIN |
+| Entorno y dependencias | **uv** (`pyproject.toml` + `uv.lock`) | Miniconda (v1), pip + venv | Descarga el Python exacto y fija cada versión. Instala en segundos e igual en Linux y Windows |
+| Empaquetar | **PyInstaller, modo carpeta** | Modo un solo archivo, Nuitka | El modo un solo archivo se descomprime en cada arranque (lento) y los antivirus lo marcan más. Nuitka es una mejora posible a futuro |
+| Instalador | **Inno Setup 6** | MSI/WiX, NSIS, MSIX | Gratis y simple. Instala en silencio, no exige administrador (las actualizaciones no muestran UAC), puede encadenar el driver y nunca toca los datos. MSIX exige un certificado de pago y no instala drivers |
+| Actualizar | **latest.json + SHA-256 + instalador silencioso** | Servicio de actualizaciones | Funciona con GitHub Releases, una carpeta o una USB, sin servidor propio. El SHA-256 evita instalar un archivo dañado |
+| Varias sedes | **Base local + Syncthing** | Base central en la nube | Sin costo ni dependencia de internet; cada sede sigue facturando aunque se caiga la red |
+| Pruebas y calidad | **pytest, pytest-qt, ruff** | — | Estándar en Python. pytest-qt prueba la ventana sin pantalla; ruff revisa estilo y errores comunes (como abrir archivos sin UTF-8) |
+| Desarrollo | **WSL 2 (Linux) + copia en Windows** | Desarrollar solo en Windows, Docker | La lógica se prueba en Linux en segundos; lo que depende de Windows (impresora, exe, instalador) se prueba en Windows real |
+| Compilación automática | **GitHub Actions** | Compilar a mano | Cada push compila en una máquina Windows limpia y deja el instalador listo |
+| Fuente del recibo | **DejaVu Sans incluida** | Fuentes del sistema | El recibo sale idéntico en cualquier PC |
+
+---
+
+## 3. Cómo está construido el código
+
+Las tecnologías y el porqué de cada una están en [2.4](#24-tecnologías-y-por-qué-se-eligieron).
+
+### Capas
+
+El código está separado para que casi todo se pueda probar en Linux sin pantalla ni impresora:
 
 ```
-gcc-cli importar-v1 D:\migration_test.db --negocio "GAMUZAS, CUERO & COLOR" --sede 2 --prefijo S2 --pin 1234 --telefono 3203198958
-gcc-cli nueva-sede --negocio "GAMUZAS, CUERO & COLOR" --sede 3 --prefijo S3 --consecutivo 1 --clientes-de D:\sede1.db --pin 1234
-gcc-cli info
+src/gcc/
+├─ core/        Reglas puras: fechas y rangos, dinero, validaciones, código de barras CODE128.
+│               No importa Qt, Windows ni SQLite.
+├─ db/          SQLite: conexión, migraciones (sql/NNNN_*.sql), respaldos, configuración,
+│               importador de la v1.
+├─ services/    Casos de uso: facturar, abonar, entregar, anular, reportes, sede nueva/migrar/
+│               restaurar, actualizador, PIN.
+├─ printing/    receipt.py y escpos.py son puros. render.py y printer.py usan Qt para dibujar
+│               e imprimir. templates/ tiene recibo.html y cierre.html; fonts/ trae DejaVu Sans
+│               incluida.
+├─ platform/    windows.py (cola de impresión RAW) y linux.py (desarrollo).
+├─ ui/          Ventana principal (5 pestañas), asistente de primera ejecución y utilidades.
+├─ context.py   Arranque compartido: abre la base, migra, aplica la configuración remota y respalda.
+├─ app.py       Entrada de gcc.exe.
+├─ cli.py       Entrada de gcc-cli.exe.
+└─ paths.py     Dónde están los datos.
 ```
 
-## Desarrollo
+**Regla de arquitectura**, verificada por una prueba (`tests/test_updater_arch_cli.py`): `core`, `db` y `services` nunca importan Qt, `win32` ni la UI. Por eso el 90 % de la lógica se prueba en Linux en segundos, y cambiar la interfaz (por ejemplo, volver a PyQt5) no toca la lógica.
+
+### Dónde vive cada cosa en una PC instalada
+
+| Ruta | Contenido | ¿La toca una actualización? |
+|---|---|---|
+| `C:\GCC\app\gcc.exe` | El programa | Se reemplaza completo |
+| `C:\GCC\app\gcc-cli.exe` | Herramienta de soporte (consola) | Se reemplaza |
+| `C:\GCC\datos\gcc.db` | **La base de datos**: clientes, facturas, pagos, configuración y logo | **Nunca** |
+| `C:\GCC\datos\respaldos\diarios`, `mensuales` | Respaldos automáticos | Nunca |
+| `C:\GCC\datos\respaldos\eventos` | Respaldo antes de migrar el esquema, restaurar o actualizar | Nunca |
+| `C:\GCC\datos\respaldos\v1-original` | Copia intacta de la base de la v1 importada | Nunca |
+| `C:\GCC\datos\logs\gcc.log` | Registro de errores (rota en 5 × 1 MB) | Nunca |
+| `C:\GCC\datos\config\entrante` / `aplicada` | Configuración remota (`.gccconfig`) | Nunca |
+| `C:\GCC\datos\impresiones` | Salida del modo de impresión "Archivo" | Nunca |
+| `C:\GCC\datos\actualizaciones` | Instaladores descargados | Nunca |
+
+Regla: la carpeta de datos es siempre `..\datos` relativa al ejecutable. Si se instala en `D:\GCC\app`, los datos quedan en `D:\GCC\datos`. La variable de entorno `GCC_DATOS` o la opción `--datos` la cambian.
+
+---
+
+## 4. Modelo de datos y reglas de negocio
+
+### Tablas (`src/gcc/db/sql/0001_esquema.sql`)
+
+| Tabla | Para qué |
+|---|---|
+| `clients` | `id`, `phone` (texto, único), `name`, `created_at` |
+| `bills` | `id` (es el consecutivo), `client_id`, `total`, `status` (`PENDING` sin entregar, `PARTIAL` entrega parcial, `DELIVERED` entregada, `VOID` anulada), `created_at`, `delivered_at`, `voided_at`, `void_reason` |
+| `bill_items` | Artículos: `qty`, `service`, `description`, `value`, `delivered_at` |
+| `payments` | **Libro de pagos**: `amount`, `kind` (`DEPOSIT` abono, `BALANCE` pago al entregar, `REFUND` devolución, en negativo), `created_at` |
+| `audit_log` | Bitácora: crear, abonar, entregar, anular, editar cliente, configurar, importar |
+| `settings` | Configuración (negocio, recibo, impresora, sede, PIN, respaldos, URL de actualización) |
+| `assets` | Logo del recibo (imagen dentro de la base) |
+| `services` | Servicios con precio sugerido (Lavado, Tintura, Arreglo y los que se agreguen) |
+
+Formatos:
+- **Fechas**: `AAAA-MM-DD HH:MM:SS`, hora local. Se pueden ordenar y comparar como texto.
+- **Dinero**: pesos enteros.
+- **Versión del esquema**: `PRAGMA user_version`.
+- **Modo de la base**: `journal_mode=WAL`, `foreign_keys=ON`.
+
+### Reglas
+
+- **Saldo** = total − suma de abonos y pagos al entregar. Nunca se guarda: se calcula.
+- **Abono**: mayor que 0 y no mayor que el saldo. No se permite en facturas entregadas ni anuladas.
+- **Entrega parcial**: se marcan artículos y se registra lo que se cobró (puede ser 0). Para entregar lo último, la factura tiene que quedar saldada.
+- **Anulación**: pide PIN y motivo; nada se borra.
+  - Si la factura tenía pagos, se registra una devolución **con la fecha de hoy**. Por eso el cierre de días anteriores no cambia.
+- **Reportes**:
+  - "Dinero recibido" sale del libro de pagos, según la fecha de cada pago.
+  - "Facturado" sale de las facturas no anuladas, según su fecha de creación.
+  - Rangos disponibles: hoy, ayer, semana, semana pasada, mes, mes pasado, año, año pasado y personalizado.
+- **Numeración**: consecutiva por sede, con prefijo opcional (por ejemplo `S2-2115`).
+  - Se puede fijar el número inicial al crear la sede.
+  - Al migrar, la numeración continúa donde quedó la v1.
+- **Configuración**: se lee en cada impresión. Si cambia el teléfono del negocio, el siguiente recibo ya sale bien.
+
+---
+
+## 5. Impresión
+
+```
+datos de la factura ──► plantilla recibo.html (Jinja2) ──► Qt dibuja una imagen de 576 px
+                                                            (72 mm a 203 ppp, igual que la v1)
+                                                                   │
+          ┌──────────────────┬──────────────────┬──────────────────┼──────────────────┐
+     vista previa       ESC/POS raster       driver de Windows   PDF (Guardar PDF)  archivo PNG
+   (lo que se ve es      (por bandas,          (QPrinter)
+    lo que sale)         impresora USB/red)
+```
+
+Modos (Configuración → *Modo de impresión*):
+
+| Modo | Cuándo usarlo |
+|---|---|
+| **Imagen ESC/POS** (recomendado) | Impresora térmica instalada en Windows, con el driver del fabricante (POS-80C) o con el driver integrado "Generic / Text Only". La imagen se envía cruda a la cola |
+| **Texto ESC/POS** | Impresoras viejas o lentas: texto plano, con acentos en la página de códigos 850 y código de barras nativo |
+| **Driver de Windows** | Cualquier impresora que no hable ESC/POS. Pasa por el driver |
+| **Red** | Impresora con IP (puerto 9100) |
+| **Archivo** | Sin impresora: guarda `.png` y `.escpos` en `datos\impresiones`. Sirve para pruebas |
+
+Qué lleva cada recibo:
+- Logo (opcional), nombre, subtítulo, dirección, teléfono y NIT.
+- Número de factura, cliente y artículos.
+- Total, abonado y saldo.
+- **Código de barras CODE128** con el número: un lector USB lo "teclea" en *Consultar* y abre la factura.
+- Condiciones y pie de página.
+
+Se imprimen "RECIBO" y "COPIA" (configurable: 1 o 2 copias). Papel de 58 mm: elegir "58 mm (384 puntos)".
+
+La fuente DejaVu Sans va incluida, así que el recibo sale igual en Linux y en Windows. Su licencia está en `printing/fonts/LICENSE-DejaVu.txt`.
+
+---
+
+## 6. Instalar en una PC que no tiene nada
+
+### Requisitos
+
+- Windows 10 u 11 de **64 bits**. Con Windows 7/8 no funciona; ver [Próximos pasos](#14-próximos-pasos).
+- ~150 MB libres.
+- No hace falta Python, internet ni permisos de administrador para el programa. El driver de la impresora sí puede pedirlos.
+
+### Paso a paso: sede nueva desde cero
+
+1. **Conseguir el instalador** `gcc-setup-X.Y.Z.exe`, por una de estas vías:
+   - En GitHub → Actions → la última ejecución de `ci` → artefacto **instalador**. En una versión etiquetada `vX.Y.Z` también aparece en *Releases*.
+   - Compilarlo uno mismo (ver [sección 12](#12-desarrollo-entorno-y-ciclo-de-trabajo)).
+   - Copiarlo en una USB.
+2. **Instalar la impresora**:
+   - Opción A: el driver del fabricante (`POS Printer Driver Setup V7.17_02.exe`, en `SmartPos Drivers\`). Es un instalador Inno; en silencio: `"POS Printer Driver Setup V7.17_02.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART`.
+   - Opción B, sin driver del fabricante: con la impresora USB conectada, en PowerShell **como administrador**:
+     ```powershell
+     Get-PrinterPort | Where-Object Name -like 'USB*'
+     ```
+     ```powershell
+     Add-Printer -Name "POS-RAW" -DriverName "Generic / Text Only" -PortName "USB001"
+     ```
+     (usar el puerto USB que corresponda a la impresora).
+3. **Ejecutar el instalador**: siguiente → instalar. Queda en `C:\GCC\app`, con acceso directo en el escritorio, y se abre solo.
+4. **Asistente de primera ejecución** → elegir **"Sede nueva"**:
+   - *Archivo* (opcional): base de otra sede para **copiar solo sus clientes**. Marcar la casilla.
+   - *Primera factura número*: por ejemplo `1`, o el que se quiera.
+   - *Datos del negocio*: nombre (obligatorio), subtítulo, dirección, teléfono, NIT, pie y condiciones.
+   - *Sede y seguridad*: número de sede, nombre, prefijo (`S3`) y **PIN de administrador** (mínimo 4 dígitos; protege anular, configurar y restaurar).
+   - *Impresora*: modo "Imagen ESC/POS", la impresora (`POS-80C` o `POS-RAW`), papel de 80 mm, copias. Pulsar **Imprimir prueba**.
+5. Listo: se abre la ventana en la pestaña *Facturar*.
+
+Atajos de teclado:
+
+| Tecla | Acción |
+|---|---|
+| F2 | Facturar |
+| F3 | Consultar (escanear código) |
+| F4 | Clientes |
+| F5 | Reportes |
+| F9 | Generar e imprimir |
+| Ctrl+P | Reimprimir |
+
+Para configurar varias PCs iguales: en la primera, Configuración → **Exportar configuración** (`sede.gccconfig`). En las demás, impórtela en el asistente o en Configuración.
+
+### Instalación silenciosa (soporte remoto, scripts)
+
+```powershell
+gcc-setup-0.1.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+```
+
+Opciones:
+- `/DIR="D:\GCC\app"`: cambia la carpeta (los datos quedan en `D:\GCC\datos`).
+- `/NOLAUNCH`: no abre el programa al terminar.
+
+Configurar la sede sin ventana:
+
+```powershell
+C:\GCC\app\gcc-cli.exe nueva-sede --negocio "GAMUZAS, CUERO & COLOR" --sede 3 --nombre-sede "Sede 3" --prefijo S3 --consecutivo 1 --pin 1234 --telefono 3203198958 --impresora POS-80C --modo-impresora image
+```
+
+---
+
+## 7. Migrar una sede que usa la v1
+
+La base de la v1 está en la carpeta del programa viejo: **`...\static_dependencies\migration_test.db`**, al lado de la carpeta `system_logic`.
+
+1. **Cerrar la v1** en esa PC. No hace falta desinstalarla: queda como plan B.
+2. **Copiar** `migration_test.db` a una USB o al escritorio (por seguridad, trabajar con una copia).
+3. **Instalar la v2** (sección 6, pasos 1–3).
+4. En el asistente elegir **"Migrar desde el sistema anterior"** y escoger el archivo. Debe mostrar *Tipo de archivo: v1*.
+5. Completar los datos del negocio, la sede y el PIN, y la impresora. Así se reemplazan los textos fijos de la v1, como `GAMUZAS, CUERO & COLOR 2` y el teléfono `3203198958`.
+6. Al terminar aparece un **resumen**: clientes, facturas por estado, artículos, total facturado, total pagado, saldo por cobrar y siguiente número. **Compararlo con la v1** (pestaña de reportes, estado actual).
+7. Durante 1–2 semanas, revisar el cierre de caja diario. Si algo falla, la v1 sigue instalada con su base intacta.
+
+Lo mismo sin ventana:
+
+```powershell
+C:\GCC\app\gcc-cli.exe importar-v1 D:\migration_test.db --negocio "GAMUZAS, CUERO & COLOR" --sede 2 --nombre-sede "Sede 2" --prefijo S2 --pin 1234 --telefono 3203198958 --impresora POS-80C
+```
+
+### Qué hace exactamente el importador (`src/gcc/db/legacy.py`)
+
+| v1 | v2 |
+|---|---|
+| `Clients(phone INTEGER, name)` | `clients(phone TEXT, name)`; nombre vacío → `SIN NOMBRE` |
+| Factura con un teléfono que no existe en `Clients` | Se crea el cliente `SIN NOMBRE` (se avisa) |
+| `generation_date` / `cancelation_date` en `dd/mm/aaaa HH:MM` | ISO `AAAA-MM-DD HH:MM:00`. Si una fecha es ilegible, se usa la de migración (se avisa) |
+| `state`: `Sin entregar` / `Entrega parcial` / `Entregado` | `PENDING` / `PARTIAL` / `DELIVERED` |
+| `deposit` | Un pago `DEPOSIT` en la fecha de creación |
+| Factura `Entregado` | Además, un pago `BALANCE` por (total − abono) en la fecha de entrega |
+| `Articles.state = 'E'` | El artículo queda entregado |
+| Último número (`sqlite_sequence`) | La numeración continúa (p. ej. 2114 → 2115) |
+
+Garantías:
+- Se trabaja sobre una **copia archivada** en `respaldos\v1-original`; el archivo original no se modifica.
+- Solo se importa sobre una base vacía.
+- Todo ocurre en **una transacción**: si no coinciden el número de facturas, la suma de totales, el número de artículos o el de clientes, **no se guarda nada**.
+
+Aproximación conocida: la v1 no guardaba la historia de abonos (solo el acumulado). Por eso el abono total se registra en la fecha de creación. **Los totales son exactos**, pero el "dinero recibido por día" de fechas *anteriores* a la migración es aproximado. Desde la migración en adelante es exacto.
+
+---
+
+## 8. Respaldos, restauración y cambio de PC
+
+### Automáticos
+
+Al abrir el programa, una vez al día se crea un respaldo diario (se conservan 14) y uno mensual (se conservan 12) en `datos\respaldos`. Además se crea uno antes de:
+- cada migración de esquema,
+- cada restauración,
+- cada actualización.
+
+Todos se hacen con la API de respaldo de SQLite, así que son consistentes aunque la base esté abierta.
+
+Opcional: Configuración → "Copia diaria también en" (una carpeta de Syncthing o una USB). Ahí se copia `gcc-sedeN.db` cada día.
+
+### Manual
+
+- Configuración → **Respaldar ahora en…** (por ejemplo, una USB).
+- O: `gcc-cli respaldar --destino E:\`
+
+### Restaurar un respaldo
+
+Por ejemplo, si se dañó la base o se borró algo.
+
+1. Configuración → desbloquear con PIN → **Restaurar respaldo…** → elegir el `.db`.
+2. Se verifica: que sea un archivo válido (`integrity_check`), que sea de la v2 y que no venga de una versión más nueva.
+3. La base actual se guarda primero en `respaldos\eventos\…-antes-de-restaurar.db`.
+
+Sin ventana: `gcc-cli restaurar D:\gcc-2026-12-14.db` (con el programa cerrado).
+
+### Cambiar de PC o reinstalar Windows
+
+1. En la PC vieja: Configuración → *Respaldar ahora en…* una USB. O copiar `C:\GCC\datos\gcc.db` con el programa cerrado.
+2. En la PC nueva: instalar (sección 6) y en el asistente elegir **"Restaurar un respaldo"** con ese archivo. Vuelve todo: facturas, clientes, configuración, logo y PIN.
+3. Volver a elegir la impresora si cambió su nombre.
+
+---
+
+## 9. Actualizaciones
+
+### Cómo funciona
+
+1. La app consulta un `latest.json` con versión, URL del instalador y SHA-256:
+   - en segundo plano al abrir,
+   - o manualmente con Configuración → *Buscar actualización*.
+2. Si hay una versión nueva:
+   1. Descarga el instalador y **verifica el SHA-256**; si no coincide, no instala.
+   2. **Respalda la base.**
+   3. Lanza el instalador en silencio (`/VERYSILENT`) y se cierra.
+   4. El instalador reemplaza `C:\GCC\app` (borra restos de `_internal`), **no toca `C:\GCC\datos`** y vuelve a abrir el programa.
+3. Sin conexión no pasa nada: la consulta falla en silencio en ~3 segundos.
+4. Al abrir la nueva versión, si el esquema de la base cambió, se migra automáticamente (con respaldo previo).
+5. Sin URL, o sin internet en la sede: Configuración → **Instalar actualización desde archivo…** (por ejemplo, desde una USB).
+
+### Publicar una versión
+
+1. Subir `__version__` en `src/gcc/__init__.py` (p. ej. `0.2.0`) y hacer commit.
+2. Crear y subir la etiqueta: `git tag v0.2.0 && git push --tags`. El CI compila y publica `gcc-setup-0.2.0.exe` + `latest.json` en *Releases*.
+3. Alternativa local: `scripts/win.sh build` → `build\instalador\` contiene ambos archivos.
+
+### ⚠️ Repo privado
+
+Los archivos de *Releases* de un repo **privado** no se pueden descargar sin una cuenta de GitHub, así que las PCs de las sedes no podrán leer `latest.json` desde allí. Opciones gratuitas:
+
+- **a)** Un repo **público** solo para releases (por ejemplo `invoicing-releases`), sin código fuente. URL: `https://github.com/Bridamo98/invoicing-releases/releases/latest/download/latest.json`
+- **b)** Una carpeta compartida por Syncthing con `latest.json` y el instalador. URL: `file:///C:/Sync/gcc-actualizaciones/latest.json`
+- **c)** USB e *Instalar actualización desde archivo…*
+
+La URL se configura en Configuración → *URL de actualizaciones*, o se distribuye por `.gccconfig`.
+
+---
+
+## 10. Varias sedes
+
+Diseño **local primero**: cada sede trabaja sola, aunque se caiga internet. No hay base central en la nube (descartada: cuesta, depende de internet y tiene intermitencia).
+
+- **Identidad de la sede**: número, nombre y prefijo de factura (`S1-…`, `S2-…`), guardados en su propia `gcc.db`.
+- **Ver todas las sedes juntas**:
+  1. Cada sede copia su respaldo diario a una carpeta sincronizada con **Syncthing** (gratis, P2P, sin servidor): Configuración → "Copia diaria también en".
+  2. En la PC del dueño llegan `gcc-sede1.db`, `gcc-sede2.db`, etc.
+  3. Reportes → **Consolidado de sedes…** → elegir esos archivos. Muestra facturado y recibido por sede y el total, en solo lectura.
+  - Sin ventana: `gcc-cli consolidado sede1.db sede2.db --rango mes`
+- **Configuración remota**: un `.gccconfig` dejado en `datos\config\entrante` de una sede (por Syncthing o USB) se aplica al abrir el programa y se mueve a `config\aplicada`.
+  - Si el archivo trae `"branch_id": 2`, solo se aplica en la sede 2.
+  - Nunca cambia el PIN ni la identidad de la sede.
+- **Soporte remoto**: RustDesk (gratuito) para entrar a la PC de la sede.
+
+Ejemplo de `.gccconfig` para cambiar el teléfono en el recibo de la sede 2:
+
+```json
+{"format": "gcc-config", "version": 1, "branch_id": 2,
+ "settings": {"business.phone": "3001234567", "ticket.footer": "Nuevo horario: 8am-6pm"}}
+```
+
+---
+
+## 11. Cómo se probó
+
+### Pruebas automáticas (58, en Linux y en Windows)
+
+| Archivo | Qué cubre |
+|---|---|
+| `test_core.py` | Rangos de fecha en todos los días de 2024–2025, incluidos diciembre→enero (el error de la v1), años bisiestos y semanas. Formato de dinero, CODE128, validaciones |
+| `test_db.py` | Migraciones: base nueva, idempotencia, respaldo antes de migrar, rollback si una migración falla, rechazo de bases de versiones más nuevas, claves foráneas. Exportar/importar configuración, configuración remota por sede, retención de respaldos, archivos corruptos |
+| `test_billing.py` | Facturar, abonar, entrega parcial y total, saldo, anular con devolución **sin alterar días anteriores**, bitácora, reportes y estado actual, consecutivo inicial, editar cliente, PIN |
+| `test_setup_legacy.py` | Importar una base v1 con los 3 estados y un cliente faltante: pagos con sus fechas, artículos entregados, numeración que continúa, original archivado. Rechazos (base no vacía, archivo equivocado), **rollback total** ante un error, sede nueva con clientes copiados, restauración |
+| `test_printing.py` | Codificación ESC/POS (bits, bandas, página de códigos 850, código de barras), recibo de texto ≤ 48 columnas, imagen de 576 px con texto real, cambio de ancho leído en caliente, logo, modo archivo, PDF, modos texto e imagen enviados a la cola |
+| `test_updater_arch_cli.py` | Actualizador contra un servidor HTTP local: versión nueva, descarga, **SHA-256 incorrecto rechazado**, sin conexión en silencio, manifiesto. Regla de capas. CLI `autoprueba`, `importar-v1` e `info` |
+| `test_ui.py` | Asistente (sede nueva y migración), flujo completo en la ventana (facturar → buscar → entregar parcial → entregar todo → reporte → clientes), errores mostrados en vez de cerrar la app, PIN, arranque y cierre de `gcc.exe` |
+
+### Pruebas manuales hechas el 14/12/2026 en la PC de desarrollo (Windows 10 Home)
+
+1. **Compilación**: carpeta de 103 MB (181 archivos) e instalador de **28,6 MB**.
+2. **Autoprueba del `.exe` compilado** (`gcc-cli autoprueba`):
+   - Sede nueva, factura, abono, entregas, anulación y reportes.
+   - Recibo en PNG, PDF y ESC/POS.
+   - Respaldo y restauración.
+3. **Instalación silenciosa** en `C:\dev\gcc-prueba\app` → `datos` creada al lado.
+4. **Migración de una copia de la base real de la v1** con el ejecutable instalado: 729 clientes, 3 facturas, 4 artículos, total $12.000, siguiente factura 2115, sin advertencias.
+5. **Arranque de la ventana**: ~2 s, cierre limpio, log y respaldos diario y mensual creados.
+6. **Actualización automática 0.1.0 → 0.1.1** desde un servidor local:
+   - descarga y verificación,
+   - respaldo previo,
+   - instalación silenciosa,
+   - versión 0.1.1 activa con los **mismos datos** (729 clientes, 3 facturas).
+   - Sin servidor, la consulta siguiente respondió en silencio.
+7. **CI en GitHub**: Ubuntu (lint + pruebas) en 48 s y Windows (pruebas + exe + autoprueba + instalador) en 2 min 26 s, ambos en verde.
+
+### Lo que todavía **no** se ha probado
+
+- Impresión física en la térmica: la POS-80C de la PC de desarrollo estaba desconectada.
+- Las PCs reales de las sedes: versión de Windows, RAM, resolución de 1366×768.
+- Instalar en una máquina limpia (VM) y el instalador interactivo con clics.
+- Migrar las bases completas de todas las sedes (solo se probó la copia de desarrollo de 3 facturas).
+
+---
+
+## 12. Desarrollo: entorno y ciclo de trabajo
+
+Se programa en Linux (WSL 2) y se compila, prueba y ejecuta en Windows.
+
+### Preparar una PC de desarrollo desde cero
+
+En Windows (PowerShell, una vez):
+
+```powershell
+wsl --install -d Ubuntu
+```
+```powershell
+wsl --set-version Ubuntu 2
+```
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
+```powershell
+winget install --id JRSoftware.InnoSetup -e --scope user
+```
+
+En Ubuntu (WSL):
 
 ```bash
-# En WSL (Ubuntu, WSL 2)
-uv sync
-scripts/check.sh            # ruff + pytest (Qt sin pantalla)
-uv run gcc-cli autoprueba   # flujo completo; deja recibo.png/pdf/escpos en una carpeta temporal
-
-# Contra Windows: copia a C:\dev\gcc-win y usa el Python de Windows
-scripts/win.sh test         # pruebas en Windows
-scripts/win.sh run          # abre la app en Windows
-scripts/win.sh build        # gcc.exe + gcc-cli.exe + build\instalador\gcc-setup-X.exe + latest.json
+curl -LsSf https://astral.sh/uv/install.sh | sh
+sudo apt install -y git rsync libegl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+git clone https://github.com/Bridamo98/invoicing-v2.git ~/projects/gcc
+cd ~/projects/gcc && uv sync
 ```
 
-Reglas:
-- `core`, `db` y `services` no importan Qt ni win32. Lo verifica `tests/test_updater_arch_cli.py`.
-- Siempre `encoding="utf-8"` (ruff PLW1514).
-- Fechas en la base en ISO; dinero en pesos enteros.
-- Cada cambio de esquema es un archivo nuevo `src/gcc/db/sql/NNNN_nombre.sql`. Nunca se edita uno publicado.
+> WSL 1 no sirve: `uv` falla con "Cannot allocate memory" al copiar archivos. Por eso Ubuntu se pasó a WSL 2.
 
-## Versiones y actualización
+### Ciclo diario
 
-1. Subir `__version__` en `src/gcc/__init__.py`.
-2. `scripts/win.sh build`.
-3. Publicar `gcc-setup-X.exe` y `latest.json` en GitHub Releases, en una carpeta compartida o en una USB.
-4. En Configuración, la "URL de actualizaciones" apunta a ese `latest.json` (también vale `file:///D:/latest.json`).
+```bash
+scripts/check.sh            # ruff + 58 pruebas en Linux (Qt sin pantalla), ~5 s
+uv run gcc-cli autoprueba   # flujo completo; deja recibo.png / .pdf / .escpos para revisar
+scripts/win.sh test         # copia a C:\dev\gcc-win y corre las pruebas con Python de Windows
+scripts/win.sh run          # abre la app en Windows
+scripts/win.sh cli info     # cualquier comando de gcc-cli en Windows
+scripts/win.sh build        # exe + autoprueba del exe + instalador + latest.json
+```
 
-La app verifica el SHA-256, respalda la base, instala en silencio y se vuelve a abrir. Sin conexión no pasa nada.
+`win.sh` copia el proyecto a `C:\dev\gcc-win` con rsync. Nunca se compila desde `\\wsl.localhost`: es lento y PyInstaller falla.
 
-## Impresión
+### Reglas del código
 
-Modos (Configuración > Modo de impresión):
+- `core`, `db` y `services` sin Qt ni win32. Lo verifica una prueba.
+- Siempre `encoding="utf-8"` al abrir archivos (ruff `PLW1514`); Windows usa cp1252 por defecto.
+- `.gitattributes` fuerza LF, salvo `.ps1`, `.bat` e `.iss`, que van en CRLF.
+- **Cambios de esquema**: crear `src/gcc/db/sql/0002_descripcion.sql`. **Nunca editar uno ya publicado.** La app lo aplica sola, con respaldo previo, al abrir.
+- Los errores de negocio se lanzan como `BillingError` con un mensaje para el usuario; la UI los muestra sin cerrarse (`@guarded`).
+- Los scripts `.ps1` van en ASCII: PowerShell 5.1 lee mal UTF-8 sin BOM.
 
-- **Imagen ESC/POS**: la misma imagen de la vista previa se envía cruda a la cola de Windows. Funciona con el driver del fabricante o con el driver integrado "Generic / Text Only".
-- **Texto ESC/POS**: para impresoras lentas.
-- **Driver**: pasa por el driver de Windows.
-- **Red**: IP y puerto 9100.
-- **Archivo**: guarda PNG y ESC/POS en `datos\impresiones`, para pruebas.
+### Archivos de empaquetado
 
-## Multi-sede
+| Archivo | Qué hace |
+|---|---|
+| `packaging/windows/gcc.spec` | PyInstaller: dos exe (`gcc`, `gcc-cli`) en una carpeta. Excluye módulos de Qt que no se usan. Sin UPX |
+| `packaging/windows/gcc.iss` | Inno Setup: 64 bits, `PrivilegesRequired=lowest` (sin UAC, para que las actualizaciones sean silenciosas), `C:\GCC\app`, `datos` con `uninsneveruninstall`, `/NOLAUNCH` |
+| `packaging/windows/build.ps1` | sync → pruebas → PyInstaller → autoprueba del exe → ISCC → `latest.json` |
+| `.github/workflows/ci.yml` | Ubuntu (ruff + pytest) y Windows (build completo); con una etiqueta `v*` publica en Releases |
 
-Cada sede tiene su propia `gcc.db`, con número y prefijo de sede.
+---
 
-- Con "Copia diaria también en" apuntando a una carpeta de Syncthing, el dueño recibe `gcc-sedeN.db` y ve el total de todas las sedes en Reportes > Consolidado.
-- Un `.gccconfig` dejado en `datos\config\entrante` de una sede se aplica al abrir. Si trae `"branch_id": N`, solo se aplica en esa sede.
+## 13. Contenerización: qué se analizó y qué se decidió
+
+| Idea | Decisión | Motivo |
+|---|---|---|
+| App en Docker (Linux + WSLg en la sede) | ❌ | Exige virtualización, WSL 2 y mucha más RAM; la impresora USB habría que pasarla con `usbipd`; arranca lento. Lo contrario de "PC mala y rápida" |
+| Contenedores de Windows | ❌ | No tienen interfaz gráfica ni USB y no existen en Windows Home |
+| MSIX / Microsoft Store | ❌ por ahora | Requiere certificado de firma (pago) y no instala drivers |
+| Drivers de impresora en contenedor | ❌ imposible | Un driver vive en el kernel de Windows. Lo que sí se hace: instalarlo en silencio, o no necesitarlo (ESC/POS crudo con "Generic / Text Only", o red por el puerto 9100) |
+| **Instalador Inno de 64 bits** | ✅ | Resuelve lo que se buscaba con contenedores: instalar rápido, actualizar en silencio y no tocar datos. 29 MB, sin admin |
+| Compilar el `.exe` desde Linux (Wine) | ❌ | PyInstaller no compila para otro sistema operativo; las imágenes Wine están abandonadas |
+| **Desarrollo "contenerizado"** | ✅ en 4 capas | (1) `uv` fija Python y dependencias en Linux y Windows. (2) WSL 2 para el núcleo y las pruebas. (3) GitHub Actions `windows-latest` compila en limpio. (4) VM o PC real para la prueba de instalación y la impresora. Un devcontainer es opcional: WSL + uv ya da lo mismo |
+
+---
+
+## 14. Próximos pasos
+
+En orden sugerido:
+
+1. **Probar la impresión real**: conectar la POS-80C → Configuración → modo "Imagen ESC/POS", impresora `POS-80C` → *Imprimir prueba*. Si sale lenta o cortada, probar el modo "Texto".
+2. **Inventario de las PCs de las sedes**: versión de Windows y si es de 64 bits, RAM, resolución, cómo se conecta la impresora.
+   ```powershell
+   Get-ComputerInfo -Property OsName,OsArchitecture,CsTotalPhysicalMemory; Get-Printer | Select Name,DriverName,PortName
+   ```
+   Si alguna tiene Windows 7/8: cambiar PySide6 por PyQt5 5.15. Solo toca `ui/` y `printing/render.py`.
+3. **Copias (anonimizadas) de la base de cada sede** → `gcc-cli importar-v1` con cada una en una carpeta temporal. Revisar el resumen y las advertencias.
+4. **Prueba en una VM limpia** con Windows 10 (VirtualBox, gratis): instalación con clics, asistente, actualización.
+5. **Piloto en una sede** con la v1 todavía instalada; revisar el cierre de caja 1–2 semanas. Después, sede por sede.
+6. **Canal de actualizaciones**: decidir entre un repo público solo para releases, Syncthing o USB (ver [sección 9](#9-actualizaciones)) y poner la URL en la configuración.
+7. **Recuperar el PIN olvidado**: hoy no hay un comando para eso. Agregar `gcc-cli cambiar-pin` (requiere acceso a la PC).
+8. **Diseño visual** (lo que quedó fuera del MVP):
+   - tema con el color de la marca y botones de servicio con precio sugerido,
+   - autocompletar clientes,
+   - panel del día (dinero de hoy, prendas pendientes, sin reclamar),
+   - asistente con vista previa del recibo,
+   - que todo quepa en 1366×768.
+9. **Funciones pendientes**:
+   - editar artículos de una factura ya creada,
+   - exportador inverso v2 → v1 (plan B del piloto),
+   - pantalla de servicios en tabla (hoy es una lista de texto),
+   - informe de auditoría.
+10. **Mantenimiento del CI**: actualizar las acciones que usan Node 20 (`actions/checkout`, `upload-artifact`, `setup-uv`) cuando salgan sus versiones nuevas.
+11. **Costos a vigilar**: en un repo privado, GitHub Actions da 2.000 minutos gratis al mes, y Windows cuenta doble (~5 min por push). Si se acercan al límite, ejecutar el job de Windows solo en etiquetas.
+
+---
+
+## 15. Soporte técnico
+
+### `gcc-cli.exe`
+
+Está junto a `gcc.exe`. La opción `--datos CARPETA` va antes del comando.
+
+| Comando | Para qué |
+|---|---|
+| `gcc-cli version` | Versión del programa y del esquema |
+| `gcc-cli info` | Carpeta de datos, sede, número de clientes y facturas, siguiente número, impresora |
+| `gcc-cli autoprueba [--salida DIR]` | Prueba todo el flujo en una carpeta temporal (no toca los datos reales) |
+| `gcc-cli nueva-sede --negocio N --sede S [--prefijo P] [--consecutivo C] [--clientes-de BASE] [--pin] [--config F.gccconfig]` | Configura una sede sin ventana |
+| `gcc-cli importar-v1 BASE_V1 --negocio N --sede S [...]` | Migra desde la v1 |
+| `gcc-cli respaldar [--destino CARPETA]` | Respaldo manual |
+| `gcc-cli verificar BASE` | Comprueba si un archivo está sano y de qué versión es |
+| `gcc-cli restaurar BASE` | Restaura un respaldo v2 (con el programa cerrado) |
+| `gcc-cli config exportar\|importar ARCHIVO [--sin-sede]` | Configuración `.gccconfig` |
+| `gcc-cli imprimir-prueba` | Recibo de prueba con la configuración actual |
+| `gcc-cli consolidado BASE... [--rango mes]` | Totales de varias sedes |
+| `gcc-cli actualizar [--url URL] [--no-instalar] [--sin-abrir]` | Busca, descarga, verifica e instala una actualización |
+| `gcc-cli manifiesto INSTALADOR VERSION` | Genera `latest.json` (lo usa la compilación) |
+
+### Problemas comunes
+
+| Síntoma | Qué hacer |
+|---|---|
+| "El programa ya está abierto en este computador" | Ya hay una ventana abierta (se bloquea con `datos\gcc.lock`). Si no se ve, cerrar `gcc.exe` en el Administrador de tareas |
+| La factura se guardó pero no imprimió | La factura **sí quedó guardada**: reimprimir desde *Consultar*. Revisar el modo y el nombre de la impresora en Configuración; la cola de Windows no debe estar "sin conexión". Probar `gcc-cli imprimir-prueba` |
+| Recibo con caracteres raros | Usar el modo "Imagen ESC/POS". En el modo texto, la impresora debe soportar la página de códigos 850 |
+| "La base de datos es de una versión más nueva" | Se restauró o copió una base de una versión posterior: actualizar el programa |
+| Algo se borró o salió mal | `datos\respaldos` tiene un respaldo por día y uno antes de cada cambio grande → *Restaurar respaldo* |
+| Ver qué pasó | `C:\GCC\datos\logs\gcc.log` y la tabla `audit_log` de la base |
