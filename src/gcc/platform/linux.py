@@ -6,6 +6,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from gcc.core.printer_plan import PrinterInfo, Scan
+
 
 def list_printers() -> list[str]:
     if not shutil.which("lpstat"):
@@ -27,3 +29,30 @@ def send_raw(printer: str, data: bytes, job: str = "GCC") -> None:
 def open_folder(path: Path) -> None:
     if shutil.which("xdg-open"):
         subprocess.Popen(["xdg-open", str(path)])
+
+
+def is_admin() -> bool:
+    return False
+
+
+def scan_printers() -> Scan:
+    """En Linux solo se listan las colas de CUPS: no hay instalación automática."""
+    return Scan(tuple(PrinterInfo(n) for n in list_printers()), supported=False)
+
+
+def install_printer(queue: str, driver: str, port: str, create_port: bool = False) -> None:
+    raise RuntimeError("La instalación automática de impresoras solo funciona en Windows")
+
+
+def set_online(name: str) -> None:
+    return None
+
+
+def cli_command() -> list[str]:
+    import sys
+
+    return [sys.executable, "-m", "gcc.cli"]
+
+
+def run_elevated(args: list[str], timeout_s: int = 300) -> int:
+    raise RuntimeError("Solo en Windows")

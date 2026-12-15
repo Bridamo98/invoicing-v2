@@ -157,6 +157,92 @@ def cmd_imprimir_prueba(args) -> int:
     return 0
 
 
+def _dump(data) -> None:
+    print(json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def cmd_impresora_revisar(args) -> int:
+    from gcc.printing import assistant
+
+    if args.datos or default_data_dir().joinpath("gcc.db").exists():
+        ctx = _ctx(args)
+        try:
+            p, scan = assistant.check(ctx.settings)
+        finally:
+            ctx.close()
+    else:
+        from gcc.core.printer_plan import plan
+        from gcc.platform import current as platform
+
+        scan = platform.scan_printers()
+        p = plan(scan)
+    _dump(assistant.report(p, scan))
+    return 0 if p.status == "lista" else 3
+
+
+def cmd_impresora_instalar(args) -> int:
+    """Crea la cola de impresión (requiere administrador). La ventana lo lanza con UAC."""
+    from gcc.core.printer_plan import DEFAULT_QUEUE, GENERIC_DRIVER, plan
+    from gcc.platform import current as platform
+
+    result: dict = {"ok": False}
+    try:
+        port, driver, name = args.puerto, args.driver, args.nombre
+        if not port:
+            p = plan(platform.scan_printers())
+            if p.status != "instalar":
+                raise RuntimeError(f"No hay nada que instalar: {p.title}")
+            port, driver, name = p.port, driver or p.driver, name or p.queue_name
+        if not platform.is_admin():
+            raise RuntimeError("Requiere permiso de administrador (o use: gcc-cli impresora configurar --instalar)")
+        driver, name = driver or GENERIC_DRIVER, name or DEFAULT_QUEUE
+        platform.install_printer(name, driver, port, create_port=args.crear_puerto)
+        result = {"ok": True, "impresora": name, "driver": driver, "puerto": port}
+    except Exception as e:
+        result["error"] = str(e)
+    if args.resultado:
+        Path(args.resultado).write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    _dump(result)
+    return 0 if result["ok"] else 2
+
+
+def cmd_impresora_en_linea(args) -> int:
+    from gcc.platform import current as platform
+
+    platform.set_online(args.nombre)
+    return 0
+
+
+def cmd_impresora_configurar(args) -> int:
+    """Revisión de un clic: detecta, instala si hace falta (con --instalar), configura e imprime prueba."""
+    from gcc.printing import assistant
+
+    ctx = _ctx(args)
+    try:
+        p, scan = assistant.check(ctx.settings)
+        if p.status == "instalar" and args.instalar:
+            assistant.install(p, elevate=args.elevar)
+            p, scan = assistant.check(ctx.settings)
+        out = assistant.report(p, scan)
+        if p.status == "lista":
+            if p.set_online:
+                assistant.set_online(p.printer, elevate=args.elevar)
+            assistant.apply(ctx.settings, p.printer, args.modo)
+            out["configurada"] = True
+            if not args.sin_prueba:
+                from gcc.printing.render import ensure_app
+
+                ensure_app()
+                out["prueba"] = ctx.printer.print_test()
+        _dump(out)
+        return 0 if p.status == "lista" else 3
+    except assistant.AssistantError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
+    finally:
+        ctx.close()
+
+
 def cmd_consolidado(args) -> int:
     rng = dates.date_range(args.rango, date.today())
     total, parts = reports.consolidated([Path(p) for p in args.bases], rng)
@@ -307,6 +393,27 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(fn=cmd_config)
 
     sub.add_parser("imprimir-prueba").set_defaults(fn=cmd_imprimir_prueba)
+
+    imp = sub.add_parser("impresora", help="Revisar e instalar la impresora térmica").add_subparsers(
+        dest="accion", required=True)
+    sp = imp.add_parser("revisar", help="Qué impresoras hay y qué haría falta (no cambia nada)")
+    sp.set_defaults(fn=cmd_impresora_revisar)
+    sp = imp.add_parser("instalar", help="Crea la cola de impresión (administrador)")
+    sp.add_argument("--puerto", help="USB001, COM3, IP_192.168.1.50 o una ruta de archivo (con --crear-puerto)")
+    sp.add_argument("--driver")
+    sp.add_argument("--nombre")
+    sp.add_argument("--crear-puerto", action="store_true", help="Crear el puerto local si no existe (pruebas)")
+    sp.add_argument("--resultado", help="Escribir el resultado en este JSON")
+    sp.set_defaults(fn=cmd_impresora_instalar)
+    sp = imp.add_parser("en-linea", help="Quitar la marca 'sin conexión' de una impresora")
+    sp.add_argument("nombre")
+    sp.set_defaults(fn=cmd_impresora_en_linea)
+    sp = imp.add_parser("configurar", help="Revisar, instalar si falta, configurar e imprimir prueba")
+    sp.add_argument("--instalar", action="store_true", help="Instalar si hay una impresora USB sin driver")
+    sp.add_argument("--elevar", action="store_true", help="Pedir permiso de administrador (UAC) si hace falta")
+    sp.add_argument("--modo", default="image", choices=["image", "text", "driver"])
+    sp.add_argument("--sin-prueba", action="store_true")
+    sp.set_defaults(fn=cmd_impresora_configurar)
 
     sp = sub.add_parser("consolidado")
     sp.add_argument("bases", nargs="+")

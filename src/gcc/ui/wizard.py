@@ -204,6 +204,10 @@ class PrinterPage(QWizardPage):
         self.copies = QSpinBox()
         self.copies.setRange(1, 2)
         self.copies.setValue(2)
+        auto = QPushButton("Revisar e instalar la impresora automáticamente…")
+        auto.setStyleSheet("font-weight: bold; padding: 6px;")
+        auto.clicked.connect(self.auto_setup)
+        form.addRow(auto)
         test = QPushButton("Imprimir prueba")
         test.clicked.connect(self.test_print)
         form.addRow("Modo:", self.mode)
@@ -212,6 +216,28 @@ class PrinterPage(QWizardPage):
         form.addRow("IP de red:", self.host)
         form.addRow("Copias (recibo + copia):", self.copies)
         form.addRow(test)
+        self.load_from_settings()
+
+    def load_from_settings(self):
+        """Si el asistente de impresora ya corrió (por ejemplo desde el instalador), usar lo que dejó."""
+        s = self.wiz.ctx.settings
+        if s.get("printer.name") and s.get("printer.mode") != "file":
+            self.mode.setCurrentIndex(max(0, self.mode.findData(s.get("printer.mode"))))
+            if self.printer.findText(s.get("printer.name")) < 0:
+                self.printer.addItem(s.get("printer.name"))
+            self.printer.setCurrentText(s.get("printer.name"))
+            self.width.setCurrentIndex(max(0, self.width.findData(s.get("printer.width_dots"))))
+
+    @guarded
+    def auto_setup(self):
+        from gcc.ui.printer_assistant import PrinterAssistant
+
+        PrinterAssistant(self.wiz.ctx, self).exec()
+        self.printer.clear()
+        self.printer.addItems(platform.list_printers())
+        self.load_from_settings()
+        if self.wiz.ctx.settings.get("printer.mode") == "file":
+            self.mode.setCurrentIndex(max(0, self.mode.findData("file")))
 
     def values(self) -> dict[str, str]:
         width = self.width.currentData()

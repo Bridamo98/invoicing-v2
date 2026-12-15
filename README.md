@@ -8,7 +8,7 @@ Programa de escritorio para **Gamuzas, Cuero & Color**: factura prendas, registr
 
 Reemplaza a la v1 (repo [`Bridamo98/invoicing`](https://github.com/Bridamo98/invoicing)), que se mantiene solo para arreglos urgentes mientras las sedes migran.
 
-> **Estado: MVP funcional (0.2.0).** Todas las funciones de la v1 (verificado pantalla por pantalla contra la v1 real, ver [1.1](#11-equivalencia-con-la-v1-pantalla-por-pantalla)) más las mejoras propuestas. La interfaz funciona pero no tiene diseño visual todavía. Ver [Próximos pasos](#14-próximos-pasos).
+> **Estado: MVP funcional (0.3.0).** Asistente que revisa e instala la impresora térmica con un clic. Todas las funciones de la v1 (verificado pantalla por pantalla contra la v1 real, ver [1.1](#11-equivalencia-con-la-v1-pantalla-por-pantalla)) más las mejoras propuestas. La interfaz funciona pero no tiene diseño visual todavía. Ver [Próximos pasos](#14-próximos-pasos).
 
 ---
 
@@ -522,6 +522,38 @@ Qué lleva cada recibo:
 
 Se imprimen "RECIBO" y "COPIA" (configurable: 1 o 2 copias). Papel de 58 mm: elegir "58 mm (384 puntos)".
 
+### Revisar e instalar la impresora con un clic
+
+Un solo botón revisa el equipo y guía hasta imprimir un recibo de prueba. Está en tres lugares:
+
+- al terminar el instalador: casilla **"Revisar e instalar la impresora térmica"** (marcada en instalaciones nuevas);
+- en el asistente de primera ejecución, página *Impresora*;
+- en Configuración → **Revisar impresora (automático)…**.
+
+Qué mira, sin pedir permisos:
+
+- las colas de impresión de Windows (nombre, driver, puerto, si están "sin conexión");
+- los dispositivos USB de impresión **aunque no tengan driver** (interfaz *USB Printing Support* en el registro: puerto `USB00x`, nombre que reporta la impresora y si está conectada ahora mismo);
+- los drivers instalados.
+
+Qué decide (`src/gcc/core/printer_plan.py`, cubierto por pruebas):
+
+| Situación | Qué hace |
+|---|---|
+| Hay una térmica instalada y conectada | La configura en modo imagen ESC/POS e imprime la prueba. Si Windows la dejó "sin conexión" al desconectarla, le quita esa marca |
+| Hay una impresora USB conectada **sin instalar** | Crea la cola en ese puerto. Usa el driver del fabricante si ya está en Windows y su nombre coincide (p. ej. `POS-80C`); si no, **"Generic / Text Only"**, que viene con Windows y basta porque el recibo va en crudo ESC/POS. Pide permiso de administrador (UAC) **solo en este paso** |
+| La térmica está instalada pero no conectada | Pide conectar el cable y encenderla, y "Revisar de nuevo". Si Windows creó una copia en otro puerto (`POS-80C (copy 1)`), prefiere la que está conectada |
+| No hay nada | Instrucciones, o **Seguir sin impresora** (modo archivo) |
+
+Impresoras de oficina (Canon, HP, Epson L…) y colas virtuales (PDF, XPS, OneNote, Fax) se ignoran. Después de la prueba pregunta cómo salió:
+
+- **"Sí, salió bien"**: queda configurada.
+- **"Salió cortado"**: cambia a papel de 58 mm y reimprime.
+- **"Salió raro o lento"**: prueba el modo texto.
+- **"No salió nada"**: indica revisar papel, tapa y encendido.
+
+Sin ventana: `gcc-cli impresora revisar` (solo mira), `gcc-cli impresora configurar --instalar --elevar` (todo el flujo) y `gcc-cli impresora instalar --puerto USB001` (como administrador).
+
 La fuente DejaVu Sans va incluida, así que el recibo sale igual en Linux y en Windows. Su licencia está en `printing/fonts/LICENSE-DejaVu.txt`.
 
 ---
@@ -540,7 +572,7 @@ La fuente DejaVu Sans va incluida, así que el recibo sale igual en Linux y en W
    - En GitHub → Actions → la última ejecución de `ci` → artefacto **instalador**. En una versión etiquetada `vX.Y.Z` también aparece en *Releases*.
    - Compilarlo uno mismo (ver [sección 12](#12-desarrollo-entorno-y-ciclo-de-trabajo)).
    - Copiarlo en una USB.
-2. **Instalar la impresora**:
+2. **Conectar la impresora térmica por USB y encenderla.** No hace falta instalar su driver: el paso 3 lo revisa y lo instala (ver [sección 5](#revisar-e-instalar-la-impresora-con-un-clic)). Instalación manual, solo si el asistente no la encuentra:
    - Opción A: el driver del fabricante (`POS Printer Driver Setup V7.17_02.exe`, en `SmartPos Drivers\`). Es un instalador Inno; en silencio: `"POS Printer Driver Setup V7.17_02.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART`.
    - Opción B, sin driver del fabricante: con la impresora USB conectada, en PowerShell **como administrador**:
      ```powershell
@@ -550,13 +582,13 @@ La fuente DejaVu Sans va incluida, así que el recibo sale igual en Linux y en W
      Add-Printer -Name "POS-RAW" -DriverName "Generic / Text Only" -PortName "USB001"
      ```
      (usar el puerto USB que corresponda a la impresora).
-3. **Ejecutar el instalador**: siguiente → instalar. Queda en `C:\GCC\app`, con acceso directo en el escritorio, y se abre solo.
+3. **Ejecutar el instalador**: siguiente → instalar. Queda en `C:\GCC\app`, con acceso directo en el escritorio. Al final, con la casilla **"Revisar e instalar la impresora térmica"** marcada, se abre el asistente de impresora: un clic la detecta, la instala si falta (Windows pide permiso una vez), la configura e imprime una prueba. Después se abre el programa.
 4. **Asistente de primera ejecución** → elegir **"Sede nueva"**:
    - *Archivo* (opcional): base de otra sede para **copiar solo sus clientes**. Marcar la casilla.
    - *Primera factura número*: por ejemplo `1`, o el que se quiera.
    - *Datos del negocio*: nombre (obligatorio), subtítulo, dirección, teléfono, NIT, pie y condiciones.
    - *Sede y seguridad*: número de sede, nombre, prefijo (`S3`) y **PIN de administrador** (mínimo 4 dígitos; protege anular, configurar y restaurar).
-   - *Impresora*: modo "Imagen ESC/POS", la impresora (`POS-80C` o `POS-RAW`), papel de 80 mm, copias. Pulsar **Imprimir prueba**.
+   - *Impresora*: si ya se revisó en el paso 3, viene llena. Si no, **Revisar e instalar la impresora automáticamente…**; o a mano: modo "Imagen ESC/POS", la impresora (`POS-80C` o `POS-RAW`), papel de 80 mm, copias y **Imprimir prueba**.
 5. Listo: se abre la ventana en la pestaña *Facturar*.
 
 Atajos de teclado:
@@ -575,7 +607,7 @@ Para configurar varias PCs iguales: en la primera, Configuración → **Exportar
 ### Instalación silenciosa (soporte remoto, scripts)
 
 ```powershell
-gcc-setup-0.2.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+gcc-setup-0.3.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ```
 
 Opciones:
@@ -740,7 +772,7 @@ Ejemplo de `.gccconfig` para cambiar el teléfono en el recibo de la sede 2:
 
 ## 11. Cómo se probó
 
-### Pruebas automáticas (62, en Linux y en Windows)
+### Pruebas automáticas (87, en Linux y en Windows)
 
 | Archivo | Qué cubre |
 |---|---|
@@ -751,6 +783,7 @@ Ejemplo de `.gccconfig` para cambiar el teléfono en el recibo de la sede 2:
 | `test_printing.py` | Codificación ESC/POS (bits, bandas, página de códigos 850, código de barras), recibo de texto ≤ 48 columnas, imagen de 576 px con texto real, cambio de ancho leído en caliente, logo, modo archivo, PDF, modos texto e imagen enviados a la cola |
 | `test_updater_arch_cli.py` | Actualizador contra un servidor HTTP local: versión nueva, descarga, **SHA-256 incorrecto rechazado**, sin conexión en silencio, manifiesto. Regla de capas. CLI `autoprueba`, `importar-v1` e `info` |
 | `test_v1_parity.py` | **El mismo recorrido que se ejecutó sobre la v1 real**, con sus mismos números. Cubre: cantidad × valor unitario; abono y abono excesivo; entrega parcial (cobra 15.000 y deja saldo 20.000, igual que la v1); cambio; entrega total; reimpresión `COPIA`; cliente existente y teléfono con otro nombre; abono mayor que el total; anulación; editar cliente; filtros de facturas con totales; los 8 periodos de reporte y el estado actual; descripción obligatoria; recibo con estado y fecha de entrega |
+| `test_printer_assistant.py` | Decisiones del asistente de impresora con escaneos simulados (incluido el de la PC de desarrollo): lista, instalar con driver del fabricante o genérico, desconectada, copia de Windows, impresoras de oficina ignoradas, nombres que no chocan. Instalación con UAC, CLI `impresora` y la ventana de un clic (instalar → configurar → prueba; imagen → texto; modo archivo) |
 | `test_ui.py` | Asistente (sede nueva y migración), flujo completo en la ventana (facturar → buscar → entregar parcial → entregar todo → reporte → clientes), errores mostrados en vez de cerrar la app, PIN, arranque y cierre de `gcc.exe` |
 
 ### Pruebas manuales hechas el 14/12/2026 en la PC de desarrollo (Windows 10 Home)
@@ -781,11 +814,34 @@ Ejemplo de `.gccconfig` para cambiar el teléfono en el recibo de la sede 2:
 
    La actualización silenciosa sobre la instalación de prueba 0.1.1 conservó los datos: 729 clientes, 3 facturas, siguiente 2115. La ventana abrió en ~1 s.
 
+10. **Versión 0.3.0** (asistente de impresora):
+    - 87 pruebas en Linux; en Windows 86 + 1 omitida (la que simula Linux);
+    - `gcc-cli impresora revisar` sobre las impresoras reales de la PC de desarrollo: detectó la `POS-80C` instalada pero desconectada (puerto `USB005` sin equipo), ignoró la Canon y las colas virtuales;
+    - instalador `gcc-setup-0.3.0.exe` y autoprueba del ejecutable.
+
+### Prueba de instalación en un Windows limpio
+
+`packaging/windows/prueba-instalacion.ps1` hace, en una máquina sin nada:
+
+1. instala la **versión publicada anterior** (descargada de Releases) y crea una sede migrada de una base v1 de 3 facturas;
+2. **actualiza en silencio** a la versión nueva y comprueba que negocio, sede, clientes, facturas y consecutivo no cambiaron;
+3. revisa la impresora (no hay), **instala el driver "Generic / Text Only" y una cola** en un puerto de archivo, la configura con `impresora configurar` y comprueba que llegó el recibo ESC/POS (`ESC @` + imagen `GS v 0`); luego repite en modo texto;
+4. abre la ventana principal y el asistente de impresora unos segundos;
+5. desinstala y comprueba que `C:\GCC\datos` sigue ahí.
+
+Dónde corre:
+
+| Dónde | Cómo | Para qué |
+|---|---|---|
+| **GitHub Actions** (job `instalacion`) | En cada push, en una VM Windows nueva, con el instalador recién compilado | La prueba rápida y oficial (~3 min, gratis por ser repo público) |
+| **Windows en Docker** | `deploy/windows-docker/levantar.sh subir` (ver [sección 13](#windows-en-docker-para-probar-la-instalación)) | Un Windows 10 con escritorio, para ver y usar el programa instalado |
+| VM o PC real | Copiar el instalador y el script, PowerShell como administrador | Sedes, pruebas con la impresora física |
+
 ### Lo que todavía **no** se ha probado
 
-- Impresión física en la térmica: la POS-80C de la PC de desarrollo estaba desconectada.
+- Impresión física en la térmica: la POS-80C de la PC de desarrollo estaba desconectada. Es lo primero al conectarla: Configuración → *Revisar impresora (automático)…*.
 - Las PCs reales de las sedes: versión de Windows, RAM, resolución de 1366×768.
-- Instalar en una máquina limpia (VM) y el instalador interactivo con clics.
+- El nombre del driver genérico en un Windows en español (en inglés es "Generic / Text Only"; el script trae un respaldo con `ntprint.inf`).
 - Migrar las bases completas de todas las sedes (solo se probó la copia de desarrollo de 3 facturas).
 
 ---
@@ -825,7 +881,7 @@ cd ~/projects/gcc && uv sync
 ### Ciclo diario
 
 ```bash
-scripts/check.sh            # ruff + 62 pruebas en Linux (Qt sin pantalla), ~5 s
+scripts/check.sh            # ruff + 87 pruebas en Linux (Qt sin pantalla), ~5 s
 uv run gcc-cli autoprueba   # flujo completo; deja recibo.png / .pdf / .escpos para revisar
 scripts/win.sh test         # copia a C:\dev\gcc-win y corre las pruebas con Python de Windows
 scripts/win.sh run          # abre la app en Windows
@@ -842,7 +898,7 @@ scripts/win.sh build        # exe + autoprueba del exe + instalador + latest.jso
 - `.gitattributes` fuerza LF, salvo `.ps1`, `.bat` e `.iss`, que van en CRLF.
 - **Cambios de esquema**: crear `src/gcc/db/sql/0002_descripcion.sql`. **Nunca editar uno ya publicado.** La app lo aplica sola, con respaldo previo, al abrir.
 - Los errores de negocio se lanzan como `BillingError` con un mensaje para el usuario; la UI los muestra sin cerrarse (`@guarded`).
-- Los scripts `.ps1` van en ASCII: PowerShell 5.1 lee mal UTF-8 sin BOM.
+- Los scripts `.ps1` van en ASCII o en UTF-8 **con BOM**: PowerShell 5.1 lee mal UTF-8 sin BOM.
 
 ### Archivos de empaquetado
 
@@ -851,7 +907,10 @@ scripts/win.sh build        # exe + autoprueba del exe + instalador + latest.jso
 | `packaging/windows/gcc.spec` | PyInstaller: dos exe (`gcc`, `gcc-cli`) en una carpeta. Excluye módulos de Qt que no se usan. Sin UPX |
 | `packaging/windows/gcc.iss` | Inno Setup: 64 bits, `PrivilegesRequired=lowest` (sin UAC, para que las actualizaciones sean silenciosas), `C:\GCC\app`, `datos` con `uninsneveruninstall`, `/NOLAUNCH` |
 | `packaging/windows/build.ps1` | sync → pruebas → PyInstaller → autoprueba del exe → ISCC → `latest.json` |
-| `.github/workflows/ci.yml` | Ubuntu (ruff + pytest) y Windows (build completo); con una etiqueta `v*` publica en Releases |
+| `.github/workflows/ci.yml` | Ubuntu (ruff + pytest), Windows (build completo) e `instalacion` (prueba en un Windows limpio). Con una etiqueta `v*` publica en Releases |
+| `packaging/windows/prueba-instalacion.ps1` | Prueba de instalación completa en un Windows limpio (ver [sección 11](#prueba-de-instalación-en-un-windows-limpio)) |
+| `packaging/windows/v1_mini.py` | Base v1 ficticia de 3 facturas para esa prueba |
+| `deploy/windows-docker/` | `levantar.sh` y la carpeta OEM que instala y prueba GCC dentro del Windows de Docker |
 
 ---
 
@@ -865,7 +924,30 @@ scripts/win.sh build        # exe + autoprueba del exe + instalador + latest.jso
 | Drivers de impresora en contenedor | ❌ imposible | Un driver vive en el kernel de Windows. Lo que sí se hace: instalarlo en silencio, o no necesitarlo (ESC/POS crudo con "Generic / Text Only", o red por el puerto 9100) |
 | **Instalador Inno de 64 bits** | ✅ | Resuelve lo que se buscaba con contenedores: instalar rápido, actualizar en silencio y no tocar datos. 29 MB, sin admin |
 | Compilar el `.exe` desde Linux (Wine) | ❌ | PyInstaller no compila para otro sistema operativo; las imágenes Wine están abandonadas |
+| **Windows en Docker** (`dockurr/windows`) | ✅ para pruebas | Un Windows 10 completo dentro de un contenedor (QEMU), con pantalla en el navegador. Sirve para probar instalación, actualización y asistente en una máquina limpia. Detalle abajo |
 | **Desarrollo "contenerizado"** | ✅ en 4 capas | (1) `uv` fija Python y dependencias en Linux y Windows. (2) WSL 2 para el núcleo y las pruebas. (3) GitHub Actions `windows-latest` compila en limpio. (4) VM o PC real para la prueba de instalación y la impresora. Un devcontainer es opcional: WSL + uv ya da lo mismo |
+
+### Windows en Docker para probar la instalación
+
+```bash
+deploy/windows-docker/levantar.sh subir    # copia el último instalador a la carpeta OEM y arranca
+deploy/windows-docker/levantar.sh estado   # progreso y resultado de la prueba
+deploy/windows-docker/levantar.sh bajar    # apaga (conserva el disco); borrar = desde cero
+```
+
+- Imagen `dockurr/windows`, gratuita. Descarga sola un **Windows 10 LTSC de evaluación** de Microsoft (90 días, gratis) y lo instala desatendido.
+- Pantalla en **http://localhost:8006** o Escritorio remoto a `localhost:3389`. Usuario y clave de la VM: `gcc` / `gcc`. Los puertos solo escuchan en el propio PC.
+- Al terminar de instalarse Windows, `oem/install.bat` ejecuta `prueba-instalacion.ps1`: versión publicada → versión nueva → driver de impresora → recibo de prueba. **Deja GCC instalado y configurado** para usarlo desde el navegador.
+- El resultado queda en `C:\dev\gcc-windows\compartido\resultado-instalacion-gcc.txt` (en el host) y en el escritorio de la VM.
+- Windows en español: `VERSION=10 LANGUAGE=Spanish levantar.sh subir` (Windows 10 Pro sin activar). El LTSC de evaluación solo existe en inglés.
+
+**Limitación en la PC de desarrollo** (Windows 10 Home, AMD Ryzen 5 4600H):
+
+- Docker Desktop corre sobre WSL 2, y en Windows 10 WSL 2 **no ofrece virtualización anidada**: no hay `/dev/kvm`. Con procesadores AMD, Windows la habilita recién desde Windows 11.
+- Comprobado: el contenedor se niega a arrancar con KVM. Con `KVM=N` arranca, pero emulado por software, **~10 veces más lento**: instalar Windows tarda horas.
+- Por eso la prueba rápida de cada cambio es el job `instalacion` del CI. El Windows de Docker queda para revisarlo a ojo.
+- Para usarlo a velocidad normal hay dos caminos: un PC con Linux (KVM nativo), o actualizar este PC a Windows 11 (gratis si el hardware lo admite; el Ryzen 4600H lo admite) y activar `nestedVirtualization=true` en `.wslconfig`.
+- La impresora USB física no se puede pasar a la VM de Docker en Windows. La impresión real se prueba en la PC de la sede, con el asistente.
 
 ---
 
@@ -873,14 +955,14 @@ scripts/win.sh build        # exe + autoprueba del exe + instalador + latest.jso
 
 En orden sugerido:
 
-1. **Probar la impresión real**: conectar la POS-80C → Configuración → modo "Imagen ESC/POS", impresora `POS-80C` → *Imprimir prueba*. Si sale lenta o cortada, probar el modo "Texto".
+1. **Probar la impresión real**: conectar la POS-80C → Configuración → **Revisar impresora (automático)…** → seguir el asistente hasta el recibo de prueba.
 2. **Inventario de las PCs de las sedes**: versión de Windows y si es de 64 bits, RAM, resolución, cómo se conecta la impresora.
    ```powershell
    Get-ComputerInfo -Property OsName,OsArchitecture,CsTotalPhysicalMemory; Get-Printer | Select Name,DriverName,PortName
    ```
    Si alguna tiene Windows 7/8: cambiar PySide6 por PyQt5 5.15. Solo toca `ui/` y `printing/render.py`.
 3. **Copias (anonimizadas) de la base de cada sede** → `gcc-cli importar-v1` con cada una en una carpeta temporal. Revisar el resumen y las advertencias.
-4. **Prueba en una VM limpia** con Windows 10 (VirtualBox, gratis): instalación con clics, asistente, actualización.
+4. **Instalador interactivo con clics** en el Windows de Docker o en una PC de sede (la versión silenciosa ya se prueba sola en el CI, en un Windows limpio).
 5. **Piloto en una sede** con la v1 todavía instalada; revisar el cierre de caja 1–2 semanas. Después, sede por sede.
 6. **Publicar cada versión con una etiqueta** (`git tag vX.Y.Z && git push --tags`): las sedes con internet la reciben solas desde GitHub Releases (ver [sección 9](#9-actualizaciones)).
 7. **Recuperar el PIN olvidado**: hoy no hay un comando para eso. Agregar `gcc-cli cambiar-pin` (requiere acceso a la PC).
@@ -918,6 +1000,10 @@ Está junto a `gcc.exe`. La opción `--datos CARPETA` va antes del comando.
 | `gcc-cli restaurar BASE` | Restaura un respaldo v2 (con el programa cerrado) |
 | `gcc-cli config exportar\|importar ARCHIVO [--sin-sede]` | Configuración `.gccconfig` |
 | `gcc-cli imprimir-prueba` | Recibo de prueba con la configuración actual |
+| `gcc-cli impresora revisar` | Qué impresoras y dispositivos USB hay y qué haría falta. No cambia nada. Código 0 = lista |
+| `gcc-cli impresora configurar [--instalar] [--elevar] [--modo image\|text\|driver] [--sin-prueba]` | Flujo de un clic: revisa, instala si hay una USB sin driver (con `--elevar` pide UAC), configura e imprime prueba |
+| `gcc-cli impresora instalar [--puerto USB001] [--driver D] [--nombre N]` | Crea la cola de impresión (como administrador). Sin `--puerto` usa lo que encontró la revisión |
+| `gcc-cli impresora en-linea NOMBRE` | Quita la marca "sin conexión" de una cola |
 | `gcc-cli consolidado BASE... [--rango mes]` | Totales de varias sedes |
 | `gcc-cli actualizar [--url URL] [--no-instalar] [--sin-abrir]` | Busca, descarga, verifica e instala una actualización |
 | `gcc-cli manifiesto INSTALADOR VERSION` | Genera `latest.json` (lo usa la compilación) |
@@ -927,7 +1013,7 @@ Está junto a `gcc.exe`. La opción `--datos CARPETA` va antes del comando.
 | Síntoma | Qué hacer |
 |---|---|
 | "El programa ya está abierto en este computador" | Ya hay una ventana abierta (se bloquea con `datos\gcc.lock`). Si no se ve, cerrar `gcc.exe` en el Administrador de tareas |
-| La factura se guardó pero no imprimió | La factura **sí quedó guardada**: reimprimir desde *Consultar*. Revisar el modo y el nombre de la impresora en Configuración; la cola de Windows no debe estar "sin conexión". Probar `gcc-cli imprimir-prueba` |
+| La factura se guardó pero no imprimió | La factura **sí quedó guardada**: reimprimir desde *Consultar*. Luego Configuración → **Revisar impresora (automático)…**: detecta si está desconectada, sin instalar o "sin conexión" y lo arregla. Sin ventana: `gcc-cli impresora revisar` |
 | Recibo con caracteres raros | Usar el modo "Imagen ESC/POS". En el modo texto, la impresora debe soportar la página de códigos 850 |
 | "La base de datos es de una versión más nueva" | Se restauró o copió una base de una versión posterior: actualizar el programa |
 | Algo se borró o salió mal | `datos\respaldos` tiene un respaldo por día y uno antes de cada cambio grande → *Restaurar respaldo* |

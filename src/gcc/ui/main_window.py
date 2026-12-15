@@ -827,7 +827,8 @@ class SettingsTab(QWidget):
 
         right = QVBoxLayout()
         buttons = [
-            ("Guardar cambios", self.save), ("Imprimir prueba", self.test_print), ("Cargar logo…", self.load_logo),
+            ("Guardar cambios", self.save), ("Revisar impresora (automático)…", self.auto_printer),
+            ("Imprimir prueba", self.test_print), ("Cargar logo…", self.load_logo),
             ("Quitar logo", self.remove_logo), ("Servicios y precios…", self.edit_services),
             ("Cambiar PIN…", self.change_pin), ("Respaldar ahora en…", self.backup_to),
             ("Restaurar respaldo…", self.restore), ("Exportar configuración…", self.export_cfg),
@@ -893,6 +894,14 @@ class SettingsTab(QWidget):
                                  (dates.to_db(self.win.ctx.clock()), ", ".join(sorted(values))))
         self.win.status("Configuración guardada")
         self.win.refresh_title()
+
+    @guarded
+    def auto_printer(self):
+        from gcc.ui.printer_assistant import PrinterAssistant
+
+        self.save()
+        PrinterAssistant(self.win.ctx, self).exec()
+        self.load()
 
     @guarded
     def test_print(self):

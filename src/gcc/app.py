@@ -18,6 +18,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="gcc")
     parser.add_argument("--datos", help="Carpeta de datos")
     parser.add_argument("--salir-tras", type=float, default=0, help="Cerrar solo tras N segundos (pruebas)")
+    parser.add_argument("--impresora", action="store_true", help="Solo el asistente de impresora (lo usa el instalador)")
     args, qt_args = parser.parse_known_args(argv if argv is not None else sys.argv[1:])
 
     from PySide6.QtCore import QLockFile, QTimer
@@ -69,6 +70,11 @@ def main(argv: list[str] | None = None) -> int:
     from gcc.ui.wizard import SetupWizard
 
     try:
+        if args.impresora:
+            from gcc.ui.printer_assistant import PrinterAssistant
+
+            PrinterAssistant(ctx).exec()
+            return 0
         if not ctx.settings.configured:
             wizard = SetupWizard(ctx)
             if not wizard.exec():

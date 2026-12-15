@@ -51,3 +51,29 @@ jobs:
           files: |
             build/instalador/gcc-setup-*.exe
             build/instalador/latest.json
+
+  # Windows limpio (máquina nueva en cada ejecución): instalación, actualización desde la versión publicada,
+  # driver de impresora + recibo de prueba, ventana y desinstalación. Gratis en repos públicos.
+  instalacion:
+    needs: windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: instalador
+          path: instalador
+      - name: Prueba de instalación limpia
+        shell: pwsh
+        run: |
+          $setup = (Get-Item instalador\gcc-setup-*.exe).FullName
+          powershell -ExecutionPolicy Bypass -File packaging\windows\prueba-instalacion.ps1 -Instalador $setup `
+            -Anterior https://github.com/${{ github.repository }}/releases/download/v0.2.0/gcc-setup-0.2.0.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prueba-instalacion-logs
+          path: C:\GCC\datos\logs

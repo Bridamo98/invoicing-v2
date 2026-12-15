@@ -25,8 +25,12 @@ log = logging.getLogger(__name__)
 def setup_logging(logs_dir: Path, level: int = logging.INFO) -> None:
     logs_dir.mkdir(parents=True, exist_ok=True)
     root = logging.getLogger()
-    if any(getattr(h, "_gcc", False) for h in root.handlers):
-        return
+    target = str((logs_dir / "gcc.log").resolve())
+    for h in [h for h in root.handlers if getattr(h, "_gcc", False)]:
+        if getattr(h, "baseFilename", "") == target:
+            return
+        root.removeHandler(h)  # otra carpeta de datos en el mismo proceso: el log la sigue
+        h.close()
     handler = logging.handlers.RotatingFileHandler(
         logs_dir / "gcc.log", maxBytes=1_000_000, backupCount=5, encoding="utf-8"
     )
